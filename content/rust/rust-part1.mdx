@@ -1,0 +1,189 @@
+---
+title: "Part 1. 기초: 소유권과 안전한 값 다루기"
+---
+
+Rust는 가비지 컬렉터 없이 컴파일 타임에 메모리 안전성과 데이터 레이스 방지를 검증하는 시스템 프로그래밍 언어입니다. CLI 도구, 네트워크 서비스, 임베디드, 고성능 백엔드 컴포넌트처럼 예측 가능한 성능과 안정성이 필요한 영역에서 사용합니다. 이 섹션의 모든 예제는 Rust 2024 에디션과 표준 라이브러리를 기준으로 작성했습니다.
+
+## cargo new로 프로젝트 만들고 let·mut로 불변 변수 다루기
+
+새 Rust 프로젝트를 시작하고 값을 선언할 때 빌드·패키지 관리 도구인 Cargo와 `let` 바인딩을 사용합니다. Rust 변수는 기본이 불변이며, 값을 바꿔야 할 때만 `mut`를 붙여 변경 의도를 드러냅니다.
+
+```bash
+cargo new hello_rust
+cd hello_rust
+cargo run
+```
+
+```rust
+fn main() {
+    let app_name = "inventory";
+    let mut stock = 10;
+    stock -= 3;
+
+    println!("{app_name}: {stock}");
+}
+```
+
+```text
+inventory: 7
+```
+
+`cargo new`는 `Cargo.toml`과 `src/main.rs`를 생성하며 최신 Cargo는 `edition = "2024"`를 기본으로 설정합니다. 재대입이 필요 없는 값에는 `mut`를 붙이지 않아야 의도치 않은 상태 변경을 컴파일 단계에서 막을 수 있습니다.
+
+## 기본 스칼라 타입과 튜플·슬라이스로 값 표현하기
+
+정수·실수·불리언 같은 단일 값과 서로 다른 타입의 짧은 묶음(튜플), 고정 길이 배열의 일부 구간(슬라이스)을 표현할 때 기본 타입을 사용합니다. 타입 추론이 동작하지만 숫자 크기나 경계를 분명히 해야 할 때는 타입을 명시합니다.
+
+```rust
+fn main() {
+    let price: i32 = 59_000;
+    let discount_rate: f64 = 0.1;
+    let active: bool = true;
+
+    let item: (&str, i32) = ("keyboard", price);
+    let (name, unit_price) = item;
+    let scores: [i32; 3] = [80, 90, 100];
+    let top_two: &[i32] = &scores[1..];
+
+    println!("{name} {unit_price} {discount_rate} {active}");
+    println!("{top_two:?}");
+}
+```
+
+```text
+keyboard 59000 0.1 true
+[90, 100]
+```
+
+정수 리터럴의 `_`는 가독성을 위한 자리 구분자입니다. 배열 전체를 복사하지 않고 일부 구간을 읽을 때는 `&scores[1..]`처럼 슬라이스(`&[T]`)로 빌려 씁니다.
+
+## 표현식 기반 fn과 if·for로 흐름 제어하기
+
+함수의 반환값을 간결하게 계산하고 조건·반복 흐름을 구성할 때 Rust의 표현식 문법을 사용합니다. 함수나 `if` 블록의 마지막 줄에서 세미콜론(`;`)을 빼면 그 결과가 반환값이 됩니다.
+
+```rust
+fn shipping_fee(total: i32) -> i32 {
+    if total >= 50_000 { 0 } else { 3_000 }
+}
+
+fn main() {
+    let totals = [25_000, 50_000, 72_000];
+    for total in totals {
+        println!("{total} -> {}", shipping_fee(total));
+    }
+}
+```
+
+```text
+25000 -> 3000
+50000 -> 0
+72000 -> 0
+```
+
+`if` 표현식의 모든 분기는 같은 타입을 반환해야 합니다. 중간에 조기 종료할 때만 `return`을 쓰고, 일반적인 반환은 마지막 표현식으로 끝냅니다.
+
+## 소유권 이동(Move)과 clone으로 메모리 책임 구분하기
+
+힙에 할당된 `String` 같은 값을 다른 변수로 넘길 때 Rust는 얕은 복사 대신 소유권을 이동(Move)시켜 이중 해제를 막습니다. 이동 이후 원래 변수는 사용할 수 없으며, 독립된 복사본이 꼭 필요할 때만 `clone()`을 호출합니다.
+
+```rust
+fn main() {
+    let title = String::from("Rust Guide");
+    let moved = title;
+    // println!("{title}"); // 컴파일 오류(E0382): title의 소유권이 moved로 이동함
+
+    let copied = moved.clone();
+    let count = 3;
+    let doubled = count * 2; // i32는 Copy 타입이라 값이 복사됨
+
+    println!("{moved} / {copied} / {count} -> {doubled}");
+}
+```
+
+```text
+Rust Guide / Rust Guide / 3 -> 6
+```
+
+`i32`, `bool`, `f64`처럼 스택에 고정 크기로 저장되는 `Copy` 타입은 대입 시 자동으로 복사됩니다. 반면 `String`, `Vec`처럼 힙 자원을 소유한 타입은 이동이 기본이므로, 복사 비용이 발생하는 `clone()`은 필요한 지점에만 명시적으로 둡니다.
+
+## &와 &mut 참조(Borrowing)로 소유권 넘기지 않고 빌리기
+
+함수에 값을 전달한 뒤에도 호출자가 그 값을 계속 써야 할 때 소유권을 넘기지 않고 참조(`&T`, `&mut T`)로 빌려 줍니다. 읽기 전용 공유 참조(`&T`)는 여러 개 동시에 둘 수 있지만, 가변 참조(`&mut T`)는 같은 시점에 하나만 허용됩니다.
+
+```rust
+fn append_tag(text: &mut String, tag: &str) {
+    text.push_str(tag);
+}
+
+fn main() {
+    let mut note = String::from("release");
+    let preview = &note;
+    println!("before: {preview}");
+
+    // preview의 마지막 사용이 끝났으므로 이제 &mut note를 빌릴 수 있음
+    append_tag(&mut note, "-v1");
+    println!("after: {note}");
+}
+```
+
+```text
+before: release
+after: release-v1
+```
+
+공유 참조가 아직 살아 있는 동안 같은 값의 `&mut` 참조를 만들면 컴파일 오류(`E0502`)가 발생합니다. 참조의 유효 범위는 마지막으로 사용된 지점까지이므로, 읽기와 수정 단계를 분리하면 빌림 충돌을 쉽게 피할 수 있습니다.
+
+## Vec과 HashMap으로 가변 컬렉션 다루기
+
+길이가 실행 중에 바뀌는 목록은 `Vec<T>`, 키로 값을 조회·누적하는 사전은 `HashMap<K, V>`에 담습니다. `HashMap::entry().or_insert()`를 쓰면 키 존재 여부 확인과 초기값 삽입을 한 번의 조회로 처리할 수 있습니다.
+
+```rust
+use std::collections::HashMap;
+
+fn main() {
+    let mut events = vec!["login", "view", "login"];
+    events.push("logout");
+
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for event in &events {
+        *counts.entry(event).or_insert(0) += 1;
+    }
+
+    println!("total: {}", events.len());
+    println!("login: {}", counts["login"]);
+}
+```
+
+```text
+total: 4
+login: 2
+```
+
+`for event in &events`처럼 참조로 순회해야 반복 뒤에도 `events`의 소유권이 유지됩니다. `HashMap`은 순회 순서가 고정되어 있지 않으므로, 키 정렬 순서가 필요하면 `std::collections::BTreeMap`을 선택합니다.
+
+## String과 &str 슬라이스 경계에서 문자열 다루기
+
+문자열을 수정·소유해야 하는 필드는 `String`을, 읽기만 하는 함수 매개변수는 문자열 슬라이스 `&str`을 사용합니다. `&str` 매개변수는 문자열 리터럴과 `&String`을 모두 받을 수 있어 호출부가 유연해집니다.
+
+```rust
+fn char_count(text: &str) -> usize {
+    text.chars().count()
+}
+
+fn main() {
+    let owned = String::from("러스트");
+    let literal = "Rust";
+
+    println!("{} ({} bytes)", char_count(&owned), owned.len());
+    println!("{} ({} bytes)", char_count(literal), literal.len());
+}
+```
+
+```text
+3 (9 bytes)
+4 (4 bytes)
+```
+
+Rust 문자열은 UTF-8 인코딩이므로 `len()`은 글자 수가 아니라 바이트 길이를 반환합니다. 인덱스(`text[0]`)로 단일 문자를 꺼낼 수 없으며, 문자 단위 순회가 필요할 때는 `.chars()`를 사용합니다.
+
+공식 [The Rust Programming Language](https://doc.rust-lang.org/book/)와 [Rust Standard Library](https://doc.rust-lang.org/std/)의 Rust 2024 에디션 기준으로 예제를 구성했습니다.

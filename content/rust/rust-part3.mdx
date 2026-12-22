@@ -1,0 +1,258 @@
+---
+title: "Part 3. 고급: 라이프타임, 스마트 포인터와 동시성 설계"
+---
+
+## 라이프타임('a)으로 참조의 유효 범위 명시하기
+
+함수가 여러 참조를 받아 그중 하나를 반환하거나 구조체가 참조를 보관할 때, 반환 참조가 어떤 입력과 같은 수명을 갖는지 `'a` 라이프타임 매개변수로 명시합니다. 컴파일러는 이 관계를 근거로 댕글링 참조를 사전에 차단합니다.
+
+```rust
+fn longest<'a>(left: &'a str, right: &'a str) -> &'a str {
+    if left.len() >= right.len() { left } else { right }
+}
+
+fn main() {
+    let primary = String::from("service-auth");
+    let secondary = String::from("api");
+    let chosen = longest(&primary, &secondary);
+    println!("{chosen}");
+
+    // 아래처럼 짧은 스코프의 값을 밖으로 빌려주면 컴파일 오류(E0597):
+    // let dangling;
+    // {
+    //     let temp = String::from("short");
+    //     dangling = longest(&primary, &temp);
+    // }
+    // println!("{dangling}");
+}
+```
+
+```text
+service-auth
+```
+
+라이프타임 표기는 값의 수명을 늘리지 않고, 입력과 출력 참조 사이의 유효 범위 제약만 알려 줍니다. 입력 참조가 하나뿐인 함수는 라이프타임 생략 규칙이 적용되므로 `'a`를 적지 않아도 됩니다.
+
+## Box\<T\>와 dyn Trait로 힙 할당과 동적 디스패치 선택하기
+
+서로 다른 구체 타입을 하나의 컬렉션에 담아 공통 트레이트로 호출해야 할 때 `Box<dyn Trait>`를 사용합니다. 반대로 호출 시점에 타입이 하나로 고정된다면 정적 디스패치(`impl Trait` 또는 제네릭)가 힙 할당과 가상 테이블 비용이 없어 유리합니다.
+
+```rust
+trait Notifier {
+    fn send(&self, message: &str) -> String;
+}
+
+struct EmailNotifier;
+struct SlackNotifier;
+
+impl Notifier for EmailNotifier {
+    fn send(&self, message: &str) -> String {
+        format!("[Email] {message}")
+    }
+}
+
+impl Notifier for SlackNotifier {
+    fn send(&self, message: &str) -> String {
+        format!("[Slack] {message}")
+    }
+}
+
+fn main() {
+    let channels: Vec<Box<dyn Notifier>> = vec![
+        Box::new(EmailNotifier),
+        Box::new(SlackNotifier),
+    ];
+
+    for channel in &channels {
+        println!("{}", channel.send("배포 완료"));
+    }
+}
+```
+
+```text
+[Email] 배포 완료
+[Slack] 배포 완료
+```
+
+`Vec<impl Notifier>`는 원소 타입이 하나로 고정되어야 하므로 `EmailNotifier`와 `SlackNotifier`를 함께 담을 수 없습니다. 플러그인 목록처럼 런타임에 구현체가 섞이는 지점에만 `Box<dyn Trait>`를 선택하고, 나머지는 제네릭이나 `enum` 분기를 우선 검토합니다.
+
+## Rc\<T\>와 RefCell\<T\>로 단일 스레드 공유 소유권·내부 가변성 다루기
+
+그래프 노드나 UI 상태처럼 단일 스레드 안에서 여러 소유자가 같은 데이터를 공유하고 수정해야 할 때 `Rc<RefCell<T>>`를 조합합니다. `Rc::clone`은 참조 카운트만 올리고, `RefCell::borrow_mut()`은 불변 참조 뒤에서도 내부 값을 바꿀 수 있게 합니다.
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn main() {
+    let logs = Rc::new(RefCell::new(Vec::new()));
+    let worker_a = Rc::clone(&logs);
+    let worker_b = Rc::clone(&logs);
+
+    worker_a.borrow_mut().push("start");
+    worker_b.borrow_mut().push("finish");
+
+    println!("{:?}", logs.borrow());
+}
+```
+
+```text
+["start", "finish"]
+```
+
+`RefCell`은 빌림 규칙 검사를 컴파일 타임에서 런타임으로 미루므로, 같은 스코프에서 `borrow_mut()`을 두 번 동시에 잡으면 패닉이 발생합니다. 일반 참조(`&`, `&mut`)로 해결할 수 없는 구조일 때만 제한적으로 사용하며, 멀티스레드에서는 `Rc` 대신 `Arc`를 씁니다.
+
+## Arc\<Mutex\<T\>\>와 thread::spawn으로 멀티스레드 상태 공유하기
+
+여러 OS 스레드가 같은 가변 상태를 안전하게 갱신해야 할 때 원자적 참조 카운트 `Arc<T>`와 상호 배제 락 `Mutex<T>`를 함께 사용합니다. Rust는 `Send`·`Sync` 트레이트를 통해 스레드 안전하지 않은 타입의 스레드 간 전달을 컴파일 단계에서 막습니다.
+
+```rust
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+fn main() {
+    let counter = Arc::new(Mutex::new(0_u32));
+    let mut handles = Vec::new();
+
+    for _ in 0..4 {
+        let shared = Arc::clone(&counter);
+        handles.push(thread::spawn(move || {
+            let mut guard = shared.lock().expect("뮤텍스가 오염되었습니다");
+            *guard += 1;
+        }));
+    }
+
+    for handle in handles {
+        handle.join().expect("스레드 실행 중 패닉이 발생했습니다");
+    }
+
+    println!("count: {}", *counter.lock().unwrap());
+}
+```
+
+```text
+count: 4
+```
+
+`Rc<Mutex<u32>>`를 `thread::spawn`에 넘기면 `Rc`가 `Send`를 구현하지 않아 컴파일 오류(`E0277`)로 차단됩니다. `MutexGuard`는 스코프를 벗어날 때 자동으로 락을 해제하므로, 락을 잡은 구간은 최대한 짧게 유지합니다.
+
+## mpsc 채널로 스레드 간 메시지 전달하기
+
+작업자 스레드가 처리한 결과를 수집 스레드로 넘길 때 공유 락 대신 `std::sync::mpsc::channel()`을 사용합니다. 값을 `send()`로 보내면 소유권도 함께 이동하므로 송신 측이 보낸 데이터를 뒤늦게 수정하는 경쟁 조건이 원천 차단됩니다.
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+
+    thread::spawn(move || {
+        for step in ["parse", "validate", "save"] {
+            let payload = format!("done:{step}");
+            tx.send(payload).expect("수신자가 이미 닫혔습니다");
+        }
+    });
+
+    for message in rx {
+        println!("{message}");
+    }
+}
+```
+
+```text
+done:parse
+done:validate
+done:save
+```
+
+스레드가 끝나면 이동해 간 송신자 `tx`가 해제되면서 채널이 닫히고 `for message in rx` 루프가 정상 종료합니다. 작업 파이프라인처럼 소유권을 단계별로 넘길 때는 채널을, 여러 스레드가 공통 상태를 즉시 읽고 고쳐야 할 때는 `Arc<Mutex<T>>`를 선택합니다.
+
+## Newtype과 TryFrom으로 도메인 불변식 강제하기
+
+이메일·금액·식별자처럼 규칙이 있는 값을 일반 `String`이나 `u32`로 넘기면 검증 누락이 컴파일러에 드러나지 않습니다. 튜플 구조체(Newtype)와 `TryFrom`으로 생성 경계를 감싸면 검증을 통과한 값만 내부 로직에 도달하게 만들 수 있습니다.
+
+```rust
+#[derive(Debug, PartialEq)]
+struct Email(String);
+
+impl Email {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<&str> for Email {
+    type Error = &'static str;
+
+    fn try_from(raw: &str) -> Result<Self, Self::Error> {
+        let normalized = raw.trim().to_lowercase();
+        if !normalized.contains('@') {
+            return Err("이메일에 '@'가 포함되어야 합니다");
+        }
+        Ok(Self(normalized))
+    }
+}
+
+fn main() {
+    for raw in ["  USER@Example.com ", "invalid"] {
+        match Email::try_from(raw) {
+            Ok(email) => println!("ok: {}", email.as_str()),
+            Err(err) => println!("err: {err}"),
+        }
+    }
+}
+```
+
+```text
+ok: user@example.com
+err: 이메일에 '@'가 포함되어야 합니다
+```
+
+필드 `0`을 비공개로 유지하면 모듈 밖에서는 `Email::try_from()`을 거치지 않고 인스턴스를 만들 수 없습니다. Newtype은 런타임에 내부 타입과 동일한 메모리 표현을 가지므로 추가 할당 비용이 없습니다.
+
+## #[cfg(test)]와 cargo test로 단위 테스트와 오류 검증 작성하기
+
+핵심 로직의 정상 결과와 실패 경계를 코드와 같은 파일에서 검증할 때 `#[cfg(test)]` 모듈 안에 `#[test]` 함수를 작성합니다. `#[cfg(test)]` 코드는 `cargo test`를 실행할 때만 컴파일되므로 배포 바이너리 크기에 영향을 주지 않습니다.
+
+```rust
+fn parse_positive(raw: &str) -> Result<u32, String> {
+    let value: u32 = raw.trim().parse().map_err(|_| format!("숫자 오류: {raw}"))?;
+    if value == 0 {
+        return Err(String::from("0보다 커야 합니다"));
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_valid_positive_number() {
+        assert_eq!(parse_positive(" 42 "), Ok(42));
+    }
+
+    #[test]
+    fn rejects_zero_and_non_digits() {
+        assert_eq!(parse_positive("0"), Err(String::from("0보다 커야 합니다")));
+        assert!(parse_positive("abc").is_err());
+    }
+}
+```
+
+```bash
+cargo test
+```
+
+```text
+running 2 tests
+test tests::parses_valid_positive_number ... ok
+test tests::rejects_zero_and_non_digits ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+테스트 함수 자체가 `Result<(), E>`를 반환하면 테스트 내부에서도 `?` 연산자를 쓸 수 있습니다. 패닉 조건을 확인해야 할 때만 `#[should_panic]`을 쓰고, 일반 오류 경계는 `Result`의 `Err` 값을 직접 단언합니다.
+
+공식 [The Rust Programming Language](https://doc.rust-lang.org/book/)의 라이프타임·스마트 포인터·동시성·테스트 장을 기준으로 Rust 2024 예제를 구성했습니다.

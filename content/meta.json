@@ -35,6 +35,12 @@
       "title": "파이썬 코어 유틸리티",
       "description": "타입 시스템, 표준 라이브러리 및 핵심 데이터 구조·유틸리티 활용",
       "pages": ["typing", "dataclass", "pathlib", "re", "chainmap", "itertools", "contextlib", "metaclass"]
+    },
+    {
+      "id": "systems-programming",
+      "title": "시스템 프로그래밍",
+      "description": "메모리 안전성과 고성능을 컴파일 타임에 보장하는 시스템 언어 및 도구",
+      "pages": ["rust"]
     }
   ]
 }

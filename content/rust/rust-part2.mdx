@@ -1,0 +1,307 @@
+---
+title: "Part 2. 중급: 구조체·열거형과 안전한 오류 처리"
+---
+
+## struct와 impl로 도메인 모델과 메서드 정의하기
+
+관련된 데이터를 하나의 타입으로 묶고 그 데이터를 다루는 동작을 곁들일 때 `struct`와 `impl` 블록을 사용합니다. `#[derive(Debug, PartialEq)]`를 붙이면 디버그 출력과 값 비교를 자동으로 얻을 수 있습니다.
+
+```rust
+#[derive(Debug, PartialEq)]
+struct Product {
+    name: String,
+    price: u32,
+    quantity: u32,
+}
+
+impl Product {
+    fn new(name: &str, price: u32, quantity: u32) -> Self {
+        Self {
+            name: name.to_string(),
+            price,
+            quantity,
+        }
+    }
+
+    fn subtotal(&self) -> u32 {
+        self.price * self.quantity
+    }
+
+    fn apply_discount(&mut self, amount: u32) {
+        self.price = self.price.saturating_sub(amount);
+    }
+}
+
+fn main() {
+    let mut item = Product::new("keyboard", 59_000, 2);
+    item.apply_discount(4_000);
+    println!("{}: {}원", item.name, item.subtotal());
+}
+```
+
+```text
+keyboard: 110000원
+```
+
+읽기 전용 메서드는 `&self`, 상태를 바꾸는 메서드는 `&mut self`, 생성자처럼 인스턴스 없이 호출하는 연관 함수는 `self` 없이 정의합니다. 부호 없는 정수(`u32`) 뺄셈에서 언더플로를 막으려면 `saturating_sub`처럼 안전한 연산을 사용합니다.
+
+## enum과 match로 상태와 데이터 분기를 빈틈없이 처리하기
+
+값이 정해진 몇 가지 상태 중 하나이고 상태마다 필요한 데이터가 다를 때 `enum`을 사용합니다. `match`는 모든 배리언트를 처리했는지 컴파일 타임에 검사하므로, 새 상태를 추가했을 때 누락된 분기를 즉시 찾을 수 있습니다.
+
+```rust
+enum OrderStatus {
+    Pending,
+    Paid { amount: u32 },
+    Cancelled(String),
+}
+
+fn describe(status: &OrderStatus) -> String {
+    match status {
+        OrderStatus::Pending => String::from("결제 대기"),
+        OrderStatus::Paid { amount } => format!("결제 완료: {amount}원"),
+        OrderStatus::Cancelled(reason) => format!("취소됨: {reason}"),
+    }
+}
+
+fn main() {
+    let statuses = [
+        OrderStatus::Pending,
+        OrderStatus::Paid { amount: 35_000 },
+        OrderStatus::Cancelled(String::from("재고 부족")),
+    ];
+
+    for status in &statuses {
+        println!("{}", describe(status));
+    }
+}
+```
+
+```text
+결제 대기
+결제 완료: 35000원
+취소됨: 재고 부족
+```
+
+열거형에 새 배리언트를 추가하면 와일드카드(`_`)를 남용하지 않은 모든 `match`가 컴파일 오류로 갱신 위치를 알려 줍니다.
+
+## Option과 if let·let else로 값의 부재 안전하게 다루기
+
+검색 결과처럼 값이 있을 수도 없을 수도 있는 상황에는 `null` 대신 `Option<T>`를 반환합니다. 값이 없을 때 기본값을 쓰려면 `unwrap_or`, 없을 때 바로 반환하려면 `let ... else`를 사용해 패닉 없이 분기합니다.
+
+```rust
+fn find_discount(code: &str) -> Option<u32> {
+    match code {
+        "WELCOME" => Some(5_000),
+        "VIP" => Some(10_000),
+        _ => None,
+    }
+}
+
+fn final_price(price: u32, code: &str) -> u32 {
+    let Some(discount) = find_discount(code) else {
+        return price;
+    };
+    price.saturating_sub(discount)
+}
+
+fn main() {
+    println!("{}", final_price(30_000, "WELCOME"));
+    println!("{}", final_price(30_000, "UNKNOWN"));
+
+    if let Some(discount) = find_discount("VIP") {
+        println!("VIP 할인: {discount}원");
+    }
+}
+```
+
+```text
+25000
+30000
+VIP 할인: 10000원
+```
+
+`unwrap()`은 `None`일 때 프로그램을 즉시 패닉으로 종료시키므로, 프로덕션 경로에서는 `let ... else`, `if let`, `unwrap_or`로 부재 상황을 명시적으로 처리합니다.
+
+## Result와 ? 연산자로 오류 전파하기
+
+파싱·파일 읽기처럼 실패할 수 있는 연산은 `Result<T, E>`를 반환하고 `?` 연산자로 호출자에게 오류를 넘깁니다. 오류 타입에 `From`을 구현해 두면 하위 오류를 도메인 오류로 자동 변환할 수 있습니다.
+
+```rust
+use std::fmt;
+use std::num::ParseIntError;
+
+#[derive(Debug)]
+enum PortError {
+    InvalidNumber(ParseIntError),
+    OutOfRange,
+}
+
+impl fmt::Display for PortError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidNumber(err) => write!(f, "숫자가 아닙니다: {err}"),
+            Self::OutOfRange => write!(f, "포트는 1~65535 범위여야 합니다"),
+        }
+    }
+}
+
+impl From<ParseIntError> for PortError {
+    fn from(err: ParseIntError) -> Self {
+        Self::InvalidNumber(err)
+    }
+}
+
+fn parse_port(raw: &str) -> Result<u16, PortError> {
+    let port: u16 = raw.trim().parse()?;
+    if port == 0 {
+        return Err(PortError::OutOfRange);
+    }
+    Ok(port)
+}
+
+fn main() {
+    for raw in ["8080", "0", "abc"] {
+        match parse_port(raw) {
+            Ok(port) => println!("{raw} -> Ok({port})"),
+            Err(err) => println!("{raw} -> Err({err})"),
+        }
+    }
+}
+```
+
+```text
+8080 -> Ok(8080)
+0 -> Err(포트는 1~65535 범위여야 합니다)
+abc -> Err(숫자가 아닙니다: invalid digit found in string)
+```
+
+`?` 연산자는 `Ok(v)`면 값 `v`를 꺼내고 `Err(e)`면 즉시 오류를 반환합니다. 내부 함수는 오류를 전파하고, `main`이나 CLI·API 경계에서 사용자 메시지와 종료 상태를 결정합니다.
+
+## 제네릭(Generics)으로 중복 없는 타입 안전 함수·구조체 만들기
+
+로직은 같지만 다루는 타입만 다른 함수나 구조체를 중복 작성하지 않으려면 타입 매개변수 `<T>`를 사용합니다. Rust 제네릭은 컴파일 시 구체 타입별로 단형화(monomorphization)되므로 런타임 비용 없이 타입 안전성을 유지합니다.
+
+```rust
+#[derive(Debug)]
+struct Pair<T> {
+    first: T,
+    second: T,
+}
+
+impl<T> Pair<T> {
+    fn swap(self) -> Self {
+        Self {
+            first: self.second,
+            second: self.first,
+        }
+    }
+}
+
+fn first_item<T>(items: &[T]) -> Option<&T> {
+    items.first()
+}
+
+fn main() {
+    let numbers = Pair { first: 1, second: 2 }.swap();
+    let words = ["rust", "cargo"];
+
+    println!("{numbers:?}");
+    println!("{:?}", first_item(&words));
+}
+```
+
+```text
+Pair { first: 2, second: 1 }
+Some("rust")
+```
+
+제네릭 함수에서 비교나 출력 같은 특정 기능이 필요하면 다음 토픽의 트레이트 바운드(`T: Ord` 등)로 요구 조건을 명시합니다.
+
+## trait와 impl Trait로 공통 동작 추상화하기
+
+서로 다른 구조체가 같은 동작 계약을 따르도록 묶을 때 `trait`를 정의합니다. 함수 매개변수에 `&impl Summary`를 쓰면 해당 트레이트를 구현한 어떤 타입이든 정적 디스패치로 받을 수 있습니다.
+
+```rust
+trait Summary {
+    fn summary(&self) -> String;
+}
+
+struct Article {
+    title: String,
+    author: String,
+}
+
+struct Alert {
+    code: u16,
+    message: String,
+}
+
+impl Summary for Article {
+    fn summary(&self) -> String {
+        format!("{} (by {})", self.title, self.author)
+    }
+}
+
+impl Summary for Alert {
+    fn summary(&self) -> String {
+        format!("[E{}] {}", self.code, self.message)
+    }
+}
+
+fn print_summary(item: &impl Summary) {
+    println!("{}", item.summary());
+}
+
+fn main() {
+    let article = Article {
+        title: String::from("Rust 2024"),
+        author: String::from("Min"),
+    };
+    let alert = Alert {
+        code: 503,
+        message: String::from("Service Unavailable"),
+    };
+
+    print_summary(&article);
+    print_summary(&alert);
+}
+```
+
+```text
+Rust 2024 (by Min)
+[E503] Service Unavailable
+```
+
+매개변수 여러 개가 반드시 같은 구체 타입이어야 할 때는 `impl Trait` 대신 `fn compare<T: Summary>(a: &T, b: &T)`처럼 제네릭 바운드를 명시합니다.
+
+## 이터레이터 어댑터와 클로저로 컬렉션 변환 연결하기
+
+목록을 걸러내고 변환해 합계나 새 벡터로 모을 때 인덱스 루프 대신 이터레이터 어댑터(`.filter()`, `.map()`, `.collect()`)를 연결합니다. 이터레이터는 지연 평가되므로 `collect()`나 `sum()` 같은 소비 메서드를 호출할 때 한 번의 순회로 실행됩니다.
+
+```rust
+fn main() {
+    let prices = [12_000, 45_000, 8_000, 60_000];
+    let min_price = 10_000;
+
+    let discounted: Vec<i32> = prices
+        .iter()
+        .filter(|&&price| price >= min_price)
+        .map(|price| price - 2_000)
+        .collect();
+
+    let total: i32 = discounted.iter().sum();
+
+    println!("{discounted:?}");
+    println!("total: {total}");
+}
+```
+
+```text
+[10000, 43000, 58000]
+total: 111000
+```
+
+클로저 `|&&price| price >= min_price`는 주변 변수 `min_price`를 참조로 캡처합니다. `collect()`처럼 결과 타입이 여러 가지일 수 있는 소비 메서드는 변수 타입이나 터보피시(`collect::<Vec<_>>()`)로 목표 타입을 알려 줍니다.
+
+공식 [The Rust Programming Language](https://doc.rust-lang.org/book/)의 구조체·열거형·오류 처리·트레이트·이터레이터 규칙을 기준으로 Rust 2024 예제를 구성했습니다.
