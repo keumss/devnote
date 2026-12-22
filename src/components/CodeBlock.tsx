@@ -3,14 +3,14 @@ import { Check, Copy } from 'lucide-react';
 
 interface CodeBlockProps {
   code: string;
-  language?: 'sql' | 'python' | string;
+  language?: string;
   children: ReactNode;
   preProps?: Omit<ComponentProps<'pre'>, 'children'>;
 }
 
 export default memo(function CodeBlock({
   code,
-  language = 'sql',
+  language = 'text',
   children,
   preProps,
 }: CodeBlockProps) {

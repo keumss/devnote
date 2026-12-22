@@ -58,13 +58,21 @@ function Paragraph({ children }: { children?: ReactNode }) {
   );
 }
 
-export function NoteLink({ children, ...props }: ComponentProps<'a'>) {
+function isExternalHref(href: string | undefined) {
+  return typeof href === 'string' && /^(https?:)?\/\//i.test(href.trim());
+}
+
+export function NoteLink({ children, className, href, ...props }: ComponentProps<'a'>) {
+  const externalProps = isExternalHref(href)
+    ? { target: '_blank' as const, rel: 'noreferrer' }
+    : {};
+
   return (
     <a
       {...props}
-      target="_blank"
-      rel="noreferrer"
-      className="font-medium text-indigo-600 underline underline-offset-4 hover:text-indigo-700 dark:text-dark-indigo-400 dark:hover:text-dark-indigo-300"
+      href={href}
+      {...externalProps}
+      className={`font-medium text-indigo-600 underline underline-offset-4 hover:text-indigo-700 dark:text-dark-indigo-400 dark:hover:text-dark-indigo-300 ${className ?? ''}`}
     >
       {children}
     </a>

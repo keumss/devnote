@@ -8,6 +8,16 @@ describe('CodeBlock', () => {
     cleanup();
   });
 
+  it('defaults the language label to text when omitted', () => {
+    render(
+      <CodeBlock code="plain output">
+        <code>plain output</code>
+      </CodeBlock>,
+    );
+
+    expect(screen.getByText('text')).toBeInTheDocument();
+  });
+
   it('changes the copy-button background without a color transition', () => {
     render(
       <CodeBlock code="print('hello')" language="python">
