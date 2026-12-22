@@ -64,7 +64,7 @@ describe('SearchModal', () => {
     );
     const overlay = getByRole('dialog', { name: '노트 검색' }).parentElement;
 
-    expect(getByLabelText('Search query')).toHaveFocus();
+    expect(getByLabelText('검색어 입력')).toHaveFocus();
     expect(overlay).toHaveClass('visible');
     expect(overlay).not.toHaveClass('transition-[visibility]');
 
@@ -102,7 +102,7 @@ describe('SearchModal', () => {
     expect(result).not.toHaveClass('transition-colors');
     expect(result).not.toHaveClass('hover:bg-emerald-50', 'focus:bg-emerald-50');
 
-    for (const label of ['Clear search', '검색 닫기']) {
+    for (const label of ['검색어 지우기', '검색 닫기']) {
       const button = screen.getByRole('button', { name: label });
       expect(button).toHaveClass('transition-[color]');
       expect(button).not.toHaveClass('transition-colors');
@@ -181,7 +181,7 @@ describe('SearchModal', () => {
       />,
     );
 
-    const input = getByLabelText('Search query');
+    const input = getByLabelText('검색어 입력');
     await waitFor(() => expect(getByRole('button', { name: /note 1.*topic a/i })).toHaveAttribute(
       'aria-current',
       'true',
@@ -208,7 +208,7 @@ describe('SearchModal', () => {
       />,
     );
 
-    const input = getByLabelText('Search query');
+    const input = getByLabelText('검색어 입력');
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
 

@@ -1,9 +1,9 @@
-import { cleanup, render, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { HashRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navData } from '../content';
 import { getNotePath } from '../navigation';
-import { saveContinueLearningItem } from '../hooks/useContinueLearning';
+import { getContinueLearningItem, saveContinueLearningItem } from '../hooks/useContinueLearning';
 import IndexPage from './IndexPage';
 
 describe('IndexPage', () => {
@@ -25,6 +25,7 @@ describe('IndexPage', () => {
       </HashRouter>,
     );
 
+    expect(document.title).toBe('DevNote · 개발 학습 노트');
     const indexPage = within(getByRole('main'));
     const totalNotes = navData.reduce((count, section) => count + section.notes.length, 0);
     expect(indexPage.getByText('학습 섹션', { selector: 'dt' }).parentElement).toHaveTextContent(`${navData.length}개`);
@@ -76,7 +77,7 @@ describe('IndexPage', () => {
     );
   });
 
-  it('shows a link to continue from the last opened topic', async () => {
+  it('shows a link to continue from the last opened topic and lets users clear it', async () => {
     const section = navData[0];
     const note = section.notes[0];
     const topic = (await note.loadTopics())[0];
@@ -88,7 +89,7 @@ describe('IndexPage', () => {
       topicTitle: topic.title,
     });
 
-    const { getByRole } = render(
+    const { getByRole, queryByRole } = render(
       <HashRouter>
         <IndexPage />
       </HashRouter>,
@@ -103,5 +104,9 @@ describe('IndexPage', () => {
     expect(continueLink).toHaveClass('transition-[color]', 'dark:hover:bg-dark-indigo-500/25');
     expect(continueLink).not.toHaveClass('transition-colors');
     expect(getByRole('main')).toHaveTextContent(topic.title);
+
+    fireEvent.click(getByRole('button', { name: '이어서 학습하기 기록 지우기' }));
+    expect(queryByRole('heading', { name: '이어서 학습하기' })).not.toBeInTheDocument();
+    expect(getContinueLearningItem()).toBeNull();
   });
 });

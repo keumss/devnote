@@ -66,8 +66,8 @@ describe('Layout search flow', () => {
       </StrictMode>,
     );
 
-    fireEvent.click(getByLabelText('Open search dialog'));
-    fireEvent.change(getByLabelText('Search query'), { target: { value: target.topic.title } });
+    fireEvent.click(getByLabelText('검색 열기'));
+    fireEvent.change(getByLabelText('검색어 입력'), { target: { value: target.topic.title } });
 
     const resultButton = await findByRole(
       'button',
@@ -117,8 +117,8 @@ describe('Layout search flow', () => {
       </StrictMode>,
     );
 
-    fireEvent.click(getByLabelText('Open search dialog'));
-    fireEvent.change(getByLabelText('Search query'), { target: { value: section.title } });
+    fireEvent.click(getByLabelText('검색 열기'));
+    fireEvent.change(getByLabelText('검색어 입력'), { target: { value: section.title } });
     fireEvent.click(await findByRole(
       'button',
       { name: name => name.includes(section.title) && name.includes('섹션') },
@@ -140,13 +140,13 @@ describe('Layout search flow', () => {
       </HashRouter>,
     );
 
-    fireEvent.click(getByLabelText('Open Mobile Navigation'));
+    fireEvent.click(getByLabelText('모바일 내비게이션 열기'));
     expect(getByRole('dialog', { name: '학습 노트' })).toBeInTheDocument();
     expect(document.body.style.overflow).toBe('hidden');
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     expect(getByRole('dialog', { name: '노트 검색' })).toBeInTheDocument();
-    expect(getByLabelText('Search query')).toHaveFocus();
+    expect(getByLabelText('검색어 입력')).toHaveFocus();
     expect(document.body.style.overflow).toBe('hidden');
     await waitFor(() => {
       expect(queryByRole('dialog', { name: '학습 노트' })).not.toBeInTheDocument();

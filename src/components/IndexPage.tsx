@@ -1,10 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { navData, navGroupData } from '../content';
 import { Link } from 'react-router-dom';
-import { BookOpen, Clock3, FileText, FolderKanban, Layers, Play } from 'lucide-react';
+import { BookOpen, Clock3, FileText, FolderKanban, Layers, Play, X } from 'lucide-react';
 import Layout from './Layout';
 import { getNotePath, getTopicHash } from '../navigation';
-import { getContinueLearningItem } from '../hooks/useContinueLearning';
+import { clearContinueLearningItem, getContinueLearningItem } from '../hooks/useContinueLearning';
 import LearningSectionCard from './LearningSectionCard';
 
 const totalNotes = navData.reduce((count, section) => count + section.notes.length, 0);
@@ -26,11 +26,28 @@ function getContinueLearning() {
 }
 
 export default function IndexPage() {
-  const continueLearning = getContinueLearning();
+  const [continueLearning, setContinueLearning] = useState(() => getContinueLearning());
 
   useEffect(() => {
     window.scrollTo(0, 0);
+    document.title = 'DevNote · 개발 학습 노트';
   }, []);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'devnote-continue-learning') {
+        setContinueLearning(getContinueLearning());
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  const handleClearContinueLearning = () => {
+    clearContinueLearningItem();
+    setContinueLearning(null);
+  };
 
   return (
     <Layout>
@@ -110,16 +127,27 @@ export default function IndexPage() {
                   </p>
                 )}
               </div>
-              <Link
-                to={{
-                  pathname: getNotePath(continueLearning.section.id, continueLearning.note.id),
-                  hash: continueLearning.topicId ? getTopicHash(continueLearning.topicId) : '',
-                }}
-                className="group mt-3.5 inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700 transition-[color] hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:border-dark-indigo-400/20 dark:bg-dark-indigo-500/15 dark:text-dark-indigo-200 dark:hover:bg-dark-indigo-500/25 dark:focus-visible:ring-dark-indigo-400 dark:focus-visible:ring-offset-dark-slate-950 sm:mt-0 sm:shrink-0 sm:text-sm shadow-2xs"
-              >
-                이어서 읽기
-                <Play className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" fill="currentColor" />
-              </Link>
+              <div className="mt-3.5 flex items-center gap-2 sm:mt-0 sm:shrink-0">
+                <Link
+                  to={{
+                    pathname: getNotePath(continueLearning.section.id, continueLearning.note.id),
+                    hash: continueLearning.topicId ? getTopicHash(continueLearning.topicId) : '',
+                  }}
+                  className="group inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700 transition-[color] hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:border-dark-indigo-400/20 dark:bg-dark-indigo-500/15 dark:text-dark-indigo-200 dark:hover:bg-dark-indigo-500/25 dark:focus-visible:ring-dark-indigo-400 dark:focus-visible:ring-offset-dark-slate-950 sm:text-sm shadow-2xs"
+                >
+                  이어서 읽기
+                  <Play className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" fill="currentColor" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleClearContinueLearning}
+                  aria-label="이어서 학습하기 기록 지우기"
+                  title="기록 지우기"
+                  className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-slate-200/80 bg-white/80 text-slate-400 transition-[color] hover:border-slate-300 hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-dark-slate-700/80 dark:bg-dark-slate-900/60 dark:text-dark-slate-400 dark:hover:bg-dark-slate-800 dark:hover:text-dark-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </section>
           )}
 

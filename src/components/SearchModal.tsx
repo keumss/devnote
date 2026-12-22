@@ -120,7 +120,7 @@ export default function SearchModal({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={handleInputKeyDown}
                 className="flex-1 outline-none bg-transparent px-4 py-4 text-base sm:text-lg text-slate-900 dark:text-dark-slate-100 placeholder-slate-400"
-                aria-label="Search query"
+                aria-label="검색어 입력"
                 aria-controls="search-results"
                 aria-describedby="search-keyboard-hint"
               />
@@ -132,7 +132,7 @@ export default function SearchModal({
                      inputRef.current?.focus();
                    }}
                    className="mr-2 p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-dark-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-dark-slate-300 transition-[color] focus:outline-none focus:ring-2 focus:ring-slate-500/50"
-                   aria-label="Clear search"
+                   aria-label="검색어 지우기"
                  >
                    <X size={16} />
                  </button>

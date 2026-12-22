@@ -40,7 +40,7 @@ export default memo(function CodeBlock({
           type="button"
           onClick={handleCopy}
           className="flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium text-slate-500 dark:text-dark-slate-400 hover:text-slate-900 dark:hover:text-dark-slate-200 hover:bg-slate-200 dark:hover:bg-dark-slate-700 transition-[color] focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-          aria-label="Copy code"
+          aria-label={copied ? '코드 복사 완료' : '코드 복사'}
         >
           {copied ? (
             <><Check size={14} className="text-emerald-500" /> <span className="text-emerald-500">Copied!</span></>
@@ -48,6 +48,9 @@ export default memo(function CodeBlock({
             <><Copy size={14} /> <span>Copy</span></>
           )}
         </button>
+        <span role="status" aria-live="polite" className="sr-only">
+          {copied ? '코드가 클립보드에 복사되었습니다.' : ''}
+        </span>
       </div>
       <div className="custom-scrollbar relative leading-relaxed overflow-x-auto syntax-highlighter-container">
         <pre

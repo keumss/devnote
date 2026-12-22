@@ -27,7 +27,7 @@ export default function Header({
               type="button"
               onClick={onOpenMobileNav}
               className="lg:hidden p-2 -ml-2 rounded-full hover:bg-slate-100 dark:hover:bg-dark-slate-800 text-slate-600 dark:text-dark-slate-400 transition-[color] focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shrink-0"
-              aria-label="Open Mobile Navigation"
+              aria-label="모바일 내비게이션 열기"
               aria-controls="mobile-navigation"
               aria-expanded={isMobileNavOpen}
             >
@@ -43,9 +43,9 @@ export default function Header({
               <BookOpenText size={18} strokeWidth={2.25} className="sm:size-5" />
             </div>
             <div className="hidden sm:block text-left leading-none">
-              <h1 className="text-[1.15rem] font-bold tracking-[-0.04em] text-slate-950 dark:text-dark-slate-50">
+              <p className="text-[1.15rem] font-bold tracking-[-0.04em] text-slate-950 dark:text-dark-slate-50">
                 Dev<span className="text-indigo-600 dark:text-dark-indigo-400">Note</span>
-              </h1>
+              </p>
               <p className="mt-1.5 text-[10px] font-semibold tracking-[0.14em] text-slate-500 dark:text-dark-slate-400">
                 개발 학습 노트
               </p>
@@ -63,7 +63,7 @@ export default function Header({
              onMouseEnter={() => void onPrepareSearch()}
              onFocus={() => void onPrepareSearch()}
              className="w-full sm:max-w-xs xl:max-w-sm flex items-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full border border-slate-200 dark:border-dark-slate-800 bg-slate-100/50 dark:bg-dark-slate-900/50 hover:bg-white dark:hover:bg-surface-raised text-sm text-slate-500 dark:text-dark-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-[color]"
-             aria-label="Open search dialog"
+             aria-label="검색 열기"
              aria-haspopup="dialog"
              aria-keyshortcuts="Meta+K Control+K"
            >

@@ -51,6 +51,15 @@ export function useReadingTopic(
     const updateReadingTopic = () => {
       if (availableTopics.length === 0) return;
 
+      const scrollHeight = document.documentElement.scrollHeight;
+      const isAtPageBottom = scrollHeight > window.innerHeight
+        && window.scrollY > 0
+        && window.scrollY + window.innerHeight >= scrollHeight - 2;
+      if (isAtPageBottom) {
+        updateReadingTopicId(availableTopics[availableTopics.length - 1].id);
+        return;
+      }
+
       const readingTopic = availableTopics.reduce<HTMLElement | null>((currentTopic, topic) => (
         topic.getBoundingClientRect().top <= ACTIVE_TOPIC_OFFSET ? topic : currentTopic
       ), null) ?? availableTopics[0];

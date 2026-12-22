@@ -102,6 +102,10 @@ function NotePageContent({
   const readingTopicId = useReadingTopic(activeTopics, contentRootRef, selectedTopicId);
 
   useEffect(() => {
+    document.title = `${activeNote.title} · ${activeSection.title} | DevNote`;
+  }, [activeNote.title, activeSection.title]);
+
+  useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       saveContinueLearningItem({
         sectionId: activeSectionId,
@@ -174,9 +178,9 @@ function NotePageContent({
                   </span>
                   <TopNoteNavigation prevNoteInfo={prevNoteInfo} nextNoteInfo={nextNoteInfo} />
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-dark-slate-200 tracking-tight leading-tight">
+                <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-dark-slate-200 tracking-tight leading-tight">
                   {activeNote.title}
-                </h2>
+                </h1>
               </div>
 
               <details open className="mb-8 rounded-xl border border-slate-200/90 bg-slate-50/80 px-4 py-3 shadow-xs dark:border-dark-slate-800/90 dark:bg-dark-slate-900/50 xl:hidden">

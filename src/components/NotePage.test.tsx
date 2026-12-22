@@ -51,11 +51,14 @@ describe('NotePage note navigation', () => {
 
     const sectionBadge = await findByTitle(currentNote.section.title);
     expect(sectionBadge).toHaveClass('min-w-0', 'truncate');
+    expect(await findByRole('heading', { level: 1, name: currentNote.note.title })).toBeInTheDocument();
+    expect(document.title).toBe(`${currentNote.note.title} · ${currentNote.section.title} | DevNote`);
 
     fireEvent.click(nextLink);
 
     await waitFor(() => {
       expect(window.location.hash).toBe(`#${getNotePath(nextNote.section.id, nextNote.note.id)}`);
+      expect(document.title).toBe(`${nextNote.note.title} · ${nextNote.section.title} | DevNote`);
     });
     await findByRole(
       'heading',

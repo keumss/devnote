@@ -159,4 +159,39 @@ describe('useReadingTopic', () => {
     expect(topicQueries).toHaveLength(1);
     expect(screen.getByLabelText('현재 읽는 토픽')).toHaveTextContent('second-topic');
   });
+
+  it('activates the last topic when scrolled to the bottom of the page', () => {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const originalScrollHeight = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    const originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const originalScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
+
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 1600 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 800 });
+
+    try {
+      const topics = [
+        { id: 'first-topic', title: '첫 번째 토픽' },
+        { id: 'last-short-topic', title: '짧은 마지막 토픽' },
+      ];
+      render(<ReadingTopicProbe topics={topics} withHeadings />);
+      const headings = document.querySelectorAll<HTMLElement>(`#${CONTENT_ROOT_ID} h2`);
+      headings[0].getBoundingClientRect = () => ({ top: -400 } as DOMRect);
+      headings[1].getBoundingClientRect = () => ({ top: 450 } as DOMRect);
+
+      fireEvent.scroll(window);
+
+      expect(screen.getByLabelText('현재 읽는 토픽')).toHaveTextContent('last-short-topic');
+    } finally {
+      if (originalScrollHeight) Object.defineProperty(document.documentElement, 'scrollHeight', originalScrollHeight);
+      if (originalInnerHeight) Object.defineProperty(window, 'innerHeight', originalInnerHeight);
+      if (originalScrollY) Object.defineProperty(window, 'scrollY', originalScrollY);
+    }
+  });
 });

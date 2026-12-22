@@ -16,7 +16,7 @@ describe('CodeBlock', () => {
     );
 
     expect(screen.getByText("print('hello')")).toBeInTheDocument();
-    const copyButton = screen.getByRole('button', { name: 'Copy code' });
+    const copyButton = screen.getByRole('button', { name: '코드 복사' });
     expect(copyButton).toHaveClass('transition-[color]', 'dark:hover:bg-dark-slate-700');
     expect(copyButton).not.toHaveClass('transition-all', 'transition-colors');
   });
@@ -59,9 +59,10 @@ describe('CodeBlock', () => {
       </CodeBlock>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy code' }));
+    fireEvent.click(screen.getByRole('button', { name: '코드 복사' }));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('SELECT 1\nFROM users'));
     expect(screen.getByText('Copied!')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('코드가 클립보드에 복사되었습니다.');
   });
 });

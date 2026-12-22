@@ -27,13 +27,13 @@ describe('Header', () => {
     expect(homeIcon).toHaveClass('group-active:-translate-y-0.5', 'group-active:scale-105');
     expect(homeIcon).not.toHaveClass('group-hover:-translate-y-0.5', 'group-hover:scale-105');
 
-    for (const label of ['Open Mobile Navigation', 'Open search dialog', '다크 모드 사용']) {
+    for (const label of ['모바일 내비게이션 열기', '검색 열기', '다크 모드 사용']) {
       const interactive = getByLabelText(label);
       expect(interactive).toHaveClass('transition-[color]');
       expect(interactive).not.toHaveClass('transition-colors');
     }
 
-    fireEvent.click(getByLabelText('Open search dialog'));
+    fireEvent.click(getByLabelText('검색 열기'));
     expect(onPrepareSearch).toHaveBeenCalledOnce();
     expect(onOpenSearch).toHaveBeenCalledOnce();
   });

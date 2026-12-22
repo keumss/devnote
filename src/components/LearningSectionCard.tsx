@@ -45,12 +45,12 @@ export default function LearningSectionCard({
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <h3 className="text-xs font-semibold text-slate-800 transition-[color] group-hover:text-indigo-600 dark:text-dark-slate-200 dark:group-hover:text-dark-indigo-300 sm:text-sm truncate">
+              <h4 className="text-xs font-semibold text-slate-800 transition-[color] group-hover:text-indigo-600 dark:text-dark-slate-200 dark:group-hover:text-dark-indigo-300 sm:text-sm truncate">
                 {section.title}
-              </h3>
+              </h4>
               {isCurrentSection && (
                 <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-100/80 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-dark-indigo-500/20 dark:text-dark-indigo-300">
-                  <Sparkles className="h-2.5 w-2.5 text-indigo-500 animate-spin-slow" />
+                  <Sparkles className="h-2.5 w-2.5 text-indigo-500" />
                   학습 중
                 </span>
               )}

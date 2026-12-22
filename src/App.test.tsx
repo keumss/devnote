@@ -59,8 +59,8 @@ describe('note search navigation', () => {
       </StrictMode>,
     );
 
-    fireEvent.click(await findByLabelText('Open search dialog', {}, { timeout: 8000 }));
-    fireEvent.change(getByLabelText('Search query'), { target: { value: searchableTopic.topic.title } });
+    fireEvent.click(await findByLabelText('검색 열기', {}, { timeout: 8000 }));
+    fireEvent.change(getByLabelText('검색어 입력'), { target: { value: searchableTopic.topic.title } });
     fireEvent.click(await findByRole(
       'button',
       {

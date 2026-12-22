@@ -39,7 +39,7 @@ export default function TopicNav({
       )}
 
       <div className="ml-1 pl-2 border-l border-slate-200/70 dark:border-dark-slate-800/70">
-        <ol className={compact ? 'space-y-1' : 'space-y-1'}>
+        <ol className="space-y-1">
           {topics.map((topic, index) => {
             const isActive = currentTopicId === topic.id;
             return (

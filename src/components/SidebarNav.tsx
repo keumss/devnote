@@ -26,6 +26,8 @@ function NavNoteItem({
       <Link
         to={getNotePath(sectionId, note.id)}
         onClick={onNavigate}
+        onMouseEnter={() => void note.preload().catch(() => {})}
+        onFocus={() => void note.preload().catch(() => {})}
         aria-label={`${note.navigationLabel ? `${note.navigationLabel} ` : ''}${note.displayTitle}`}
         aria-current={isActive ? 'page' : undefined}
         className={`w-full flex items-start justify-between px-2.5 py-1.5 rounded-md text-left transition-[color] duration-150 ${
@@ -50,19 +52,24 @@ function NavNoteItem({
 }
 
 function NavSectionItem({
-  section, 
-  isExpanded, 
+  section,
+  isExpanded,
+  activeSectionId,
   activeNoteId,
-  onToggle, 
-  onNavigate 
-}: { 
-  section: Section,
-  isExpanded: boolean, 
-  activeNoteId?: string,
-  onToggle: () => void, 
+  onToggle,
+  onNavigate,
+}: {
+  section: Section;
+  isExpanded: boolean;
+  activeSectionId?: string;
+  activeNoteId?: string;
+  onToggle: () => void;
   onNavigate?: () => void;
 }) {
-  const isSectionActive = activeNoteId ? section.notes.some((n) => n.id === activeNoteId) : false;
+  const isCurrentSection = activeSectionId === section.id;
+  const isSectionActive = isCurrentSection && Boolean(
+    activeNoteId && section.notes.some((n) => n.id === activeNoteId),
+  );
 
   return (
     <div>
@@ -99,7 +106,7 @@ function NavSectionItem({
                     key={note.id}
                     sectionId={section.id}
                     note={note}
-                    isActive={activeNoteId === note.id}
+                    isActive={isCurrentSection && activeNoteId === note.id}
                     onNavigate={onNavigate}
                   />
                 ))}
@@ -121,7 +128,7 @@ export default function SidebarNav({ activeSectionId, activeNoteId, onNavigate }
   }, [activeSectionId]);
 
   return (
-    <nav className="space-y-4">
+    <nav aria-label="학습 노트 목록" className="space-y-4">
       {navGroupData.map((group) => (
         <div
           key={group.id}
@@ -138,6 +145,7 @@ export default function SidebarNav({ activeSectionId, activeNoteId, onNavigate }
                 key={section.id}
                 section={section}
                 isExpanded={expandedSectionId === section.id}
+                activeSectionId={activeSectionId}
                 activeNoteId={activeNoteId}
                 onToggle={() => {
                   setExpandedSectionId((prev) => (prev === section.id ? null : section.id));
