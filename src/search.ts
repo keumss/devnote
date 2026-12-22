@@ -1,6 +1,6 @@
 import Fuse from 'fuse.js';
+import compactSearchIndex from 'virtual:search-index';
 import {
-  getNoteLocation,
   formatTopicTitle,
   navData,
   type Note,
@@ -10,7 +10,6 @@ import {
   type Topic,
   type TopicSearchResult,
   type SearchResult,
-  type StructuredData,
 } from './content';
 
 export type { SearchResult } from './content';
@@ -19,49 +18,8 @@ const RESULT_LIMIT = 12;
 const FUZZY_SCORE_LIMIT = 0.2;
 const SNIPPET_LENGTH = 160;
 
-const contentStructuredData = import.meta.glob<StructuredData>(
-  '/content/**/*.{md,mdx}',
-  {
-    eager: true,
-    import: 'structuredData',
-    query: { collection: 'docs', purpose: 'search' },
-  },
-);
-
-function getTopics(filePath: string, structuredData: StructuredData): Topic[] {
-  if (!Array.isArray(structuredData?.headings) || !Array.isArray(structuredData.contents)) {
-    throw new Error(`Structured search data is invalid for ${filePath}.`);
-  }
-
-  const contentsByHeading = new Map<string, string[]>();
-  for (const entry of structuredData.contents) {
-    if (!entry.heading) continue;
-
-    const content = entry.content.trim();
-    if (!content) continue;
-
-    const contents = contentsByHeading.get(entry.heading) ?? [];
-    contents.push(content);
-    contentsByHeading.set(entry.heading, contents);
-  }
-
-  const headingIds = new Set<string>();
-  return structuredData.headings
-    .filter(heading => heading.id)
-    .map(heading => {
-      if (headingIds.has(heading.id)) {
-        throw new Error(`Duplicate searchable heading id "${heading.id}" in ${filePath}.`);
-      }
-      headingIds.add(heading.id);
-
-      const content = contentsByHeading.get(heading.id) ?? [];
-      return {
-        id: heading.id,
-        title: formatTopicTitle(heading.content),
-        description: content[0] ?? '',
-        content: content.join('\n'),
-      };
-    });
+function normalize(value: string) {
+  return value.toLocaleLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 const noteMetadata = new Map(
@@ -80,40 +38,61 @@ interface TopicDocument {
   noteNavigationLabel?: string;
   noteTitle: string;
   topic: Topic;
+  normalizedTitle: string;
+  normalizedDescription: string;
+  normalizedContent: string;
 }
 
 interface NoteDocument {
   section: Section;
   note: Note;
+  normalizedTitle: string;
 }
 
 interface SectionDocument {
   section: Section;
   targetNote: Note;
+  normalizedTitle: string;
 }
 
 const topicDocuments: TopicDocument[] = [];
-for (const [filePath, structuredData] of Object.entries(contentStructuredData)) {
-  const { sectionId, noteId } = getNoteLocation(filePath);
+for (const [sectionId, noteId, topics] of compactSearchIndex) {
   const metadata = noteMetadata.get(`${sectionId}/${noteId}`);
   if (!metadata) {
-    throw new Error(`Search metadata is missing for ${filePath}.`);
+    throw new Error(`Search metadata is missing for /content/${sectionId}/${noteId}.`);
   }
 
-  for (const topic of getTopics(filePath, structuredData)) {
+  for (const [id, rawTitle, description, restContent] of topics) {
+    const title = formatTopicTitle(rawTitle);
+    const content = description && restContent
+      ? `${description}\n${restContent}`
+      : description || restContent;
+
     topicDocuments.push({
       sectionId,
       sectionTitle: metadata.section.title,
       noteId,
       noteNavigationLabel: metadata.note.navigationLabel,
       noteTitle: metadata.note.displayTitle,
-      topic,
+      topic: {
+        id,
+        title,
+        description,
+        content,
+      },
+      normalizedTitle: normalize(title),
+      normalizedDescription: normalize(description),
+      normalizedContent: normalize(content),
     });
   }
 }
 
 const noteDocuments: NoteDocument[] = navData.flatMap(section => (
-  section.notes.map(note => ({ section, note }))
+  section.notes.map(note => ({
+    section,
+    note,
+    normalizedTitle: normalize(note.title),
+  }))
 ));
 
 const sectionDocuments: SectionDocument[] = navData.map(section => {
@@ -121,12 +100,12 @@ const sectionDocuments: SectionDocument[] = navData.map(section => {
   if (!targetNote) {
     throw new Error(`Search metadata is missing a note for section "${section.id}".`);
   }
-  return { section, targetNote };
+  return {
+    section,
+    targetNote,
+    normalizedTitle: normalize(section.title),
+  };
 });
-
-function normalize(value: string) {
-  return value.toLocaleLowerCase().replace(/\s+/g, ' ').trim();
-}
 
 const HANGUL_BASE = 0xac00;
 const HANGUL_LAST = 0xd7a3;
@@ -171,9 +150,8 @@ export function getHangulInitials(value: string) {
   }).join('');
 }
 
-function getMatchRank(value: string, query: string, queryTerms: string[]) {
-  const normalizedValue = normalize(value);
-
+function getNormalizedMatchRank(normalizedValue: string, query: string, queryTerms: string[]) {
+  if (!normalizedValue) return null;
   if (normalizedValue === query) return 0;
   if (normalizedValue.startsWith(query)) return 1;
   if (normalizedValue.includes(query)) return 2;
@@ -226,7 +204,12 @@ function createTopicResult(
     : document.topic.description || document.topic.content;
 
   return {
-    ...document,
+    sectionId: document.sectionId,
+    sectionTitle: document.sectionTitle,
+    noteId: document.noteId,
+    noteNavigationLabel: document.noteNavigationLabel,
+    noteTitle: document.noteTitle,
+    topic: document.topic,
     kind: 'topic',
     matchKind,
     snippet: createSearchSnippet(snippetSource, query),
@@ -383,11 +366,11 @@ export function searchContent(rawQuery: string): SearchResult[] {
   const candidates: SearchRankingCandidate[] = [];
   const addTopicCandidate = (
     document: TopicDocument,
-    value: string,
+    normalizedValue: string,
     matchKind: TopicSearchResult['matchKind'],
     fieldRank: number,
   ) => {
-    const matchRank = getMatchRank(value, query, queryTerms);
+    const matchRank = getNormalizedMatchRank(normalizedValue, query, queryTerms);
     if (matchRank === null) return;
 
     candidates.push({
@@ -399,13 +382,13 @@ export function searchContent(rawQuery: string): SearchResult[] {
   };
 
   for (const document of topicDocuments) {
-    addTopicCandidate(document, document.topic.title, 'topic-title', 0);
-    addTopicCandidate(document, document.topic.description, 'description', 3);
-    addTopicCandidate(document, document.topic.content, 'content', 4);
+    addTopicCandidate(document, document.normalizedTitle, 'topic-title', 0);
+    addTopicCandidate(document, document.normalizedDescription, 'description', 3);
+    addTopicCandidate(document, document.normalizedContent, 'content', 4);
   }
 
   for (const document of noteDocuments) {
-    const matchRank = getMatchRank(document.note.title, query, queryTerms);
+    const matchRank = getNormalizedMatchRank(document.normalizedTitle, query, queryTerms);
     if (matchRank === null) continue;
     candidates.push({
       result: createNoteResult(document),
@@ -416,7 +399,7 @@ export function searchContent(rawQuery: string): SearchResult[] {
   }
 
   for (const document of sectionDocuments) {
-    const matchRank = getMatchRank(document.section.title, query, queryTerms);
+    const matchRank = getNormalizedMatchRank(document.normalizedTitle, query, queryTerms);
     if (matchRank === null) continue;
     candidates.push({
       result: createSectionResult(document),
