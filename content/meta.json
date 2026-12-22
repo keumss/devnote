@@ -21,8 +21,8 @@
     {
       "id": "testing-operations",
       "title": "테스트 & 운영",
-      "description": "코드 품질 검증을 위한 자동화 테스트, 시스템 로깅 및 CLI 실행 환경",
-      "pages": ["pytest", "logging", "argparse"]
+      "description": "코드 품질 검증을 위한 자동화 테스트, 시스템 로깅 및 CLI·컨테이너 실행 환경",
+      "pages": ["pytest", "logging", "argparse", "docker"]
     },
     {
       "id": "async-validation",

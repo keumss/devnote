@@ -1,0 +1,178 @@
+---
+title: "Part 3. 고급: 운영 품질 이미지 최적화와 보안 설계"
+---
+
+## 멀티스테이지 빌드(FROM ... AS)로 최종 이미지 크기 줄이기
+
+패키지 컴파일 도구처럼 빌드 시점에만 필요한 도구를 최종 운영 이미지에서 제거하려면 멀티스테이지 빌드를 사용합니다. `builder` 스테이지에서 의존성을 가상 환경에 설치한 뒤, `runtime` 스테이지로 실행에 필요한 산출물만 복사합니다.
+
+```dockerfile
+# Dockerfile
+FROM python:3.12-slim AS builder
+WORKDIR /build
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+FROM python:3.12-slim AS runtime
+WORKDIR /app
+ENV PATH="/opt/venv/bin:$PATH"
+COPY --from=builder /opt/venv /opt/venv
+COPY app.py .
+CMD ["python", "app.py"]
+```
+
+```bash
+docker build -t memo-api:1.0 .
+# CI에서 빌드 스테이지만 따로 검증할 때
+docker build --target builder -t memo-api:builder .
+```
+
+단일 스테이지에서 컴파일러(`gcc` 등)를 설치한 뒤 마지막에 삭제해도 이전 레이어의 용량은 그대로 남습니다. 멀티스테이지 빌드는 최종 `FROM` 이후의 레이어만 이미지에 포함하므로 용량과 보안 취약점 표면을 함께 줄입니다.
+
+## USER 지시어로 비루트(Non-root) 컨테이너 실행하기
+
+컨테이너 내부 프로세스가 침해되었을 때 호스트나 컨테이너 전체로 권한이 번지는 위험을 줄이려면 전용 비루트 계정을 만들고 `USER`로 전환합니다.
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+
+RUN groupadd --system app && useradd --system --gid app app
+COPY --chown=app:app app.py .
+
+USER app
+EXPOSE 8000
+CMD ["python", "app.py"]
+```
+
+```bash
+docker run --rm memo-api:1.0 id
+```
+
+```text
+uid=999(app) gid=999(app) groups=999(app)
+```
+
+`USER`를 지정하지 않으면 기본값인 `root`(uid 0)로 실행됩니다. 비루트 계정은 `1024` 미만의 특권 포트에 바인딩할 수 없는 환경이 많으므로 애플리케이션 포트는 `8000`이나 `8080` 같은 비특권 포트를 사용합니다.
+
+## exec form ENTRYPOINT·CMD로 SIGTERM 정상 종료 보장하기
+
+`docker stop`이나 배포 롤링 업데이트 시 애플리케이션이 `SIGTERM` 시그널을 받아 진행 중인 요청을 깔끔하게 마무리하려면 `ENTRYPOINT`와 `CMD`를 JSON 배열(exec form)로 작성합니다.
+
+```dockerfile
+# 권장: exec form (python이 직접 PID 1로 실행되어 SIGTERM을 수신)
+ENTRYPOINT ["python"]
+CMD ["app.py"]
+
+# 비권장: shell form (/bin/sh -c가 PID 1이 되어 시그널이 python에 전달되지 않을 수 있음)
+# CMD python app.py
+```
+
+shell form으로 실행하면 `docker stop` 시 애플리케이션이 종료 신호를 받지 못해 기본 대기 시간(10초)을 모두 기다린 뒤 `SIGKILL`로 강제 종료됩니다. `ENTRYPOINT`에 고정 실행기를, `CMD`에 기본 인수를 두면 `docker run app:1.0 worker.py`처럼 실행 대상만 유연하게 바꿀 수 있습니다.
+
+## BuildKit 캐시 마운트(--mount=type=cache)로 패키지 설치 가속하기
+
+의존성 파일이 바뀔 때마다 모든 패키지를 네트워크에서 다시 내려받지 않으면서도 최종 이미지에 캐시 파일을 남기지 않으려면 BuildKit의 `--mount=type=cache`를 사용합니다.
+
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM python:3.12-slim
+WORKDIR /app
+
+COPY requirements.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt
+
+COPY app.py .
+CMD ["python", "app.py"]
+```
+
+`pip install --no-cache-dir`는 이미지 크기를 줄이지만 `requirements.txt`를 수정할 때마다 매번 전체 패키지를 다시 받습니다. `--mount=type=cache`는 호스트의 BuildKit 캐시 볼륨을 빌드 중에만 마운트하고 최종 이미지 레이어에는 저장하지 않으므로 속도와 용량을 모두 챙길 수 있습니다.
+
+## 빌드 시크릿(--mount=type=secret)으로 토큰 노출 없이 빌드하기
+
+비공개 패키지 저장소 인증 토큰처럼 빌드 시점에만 필요한 비밀값을 이미지 히스토리에 남기지 않고 전달하려면 `--mount=type=secret`을 사용합니다.
+
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM python:3.12-slim
+WORKDIR /app
+
+# 비권장: ARG나 ENV에 토큰을 넘기면 docker history와 레이어 메타데이터에 남을 수 있음
+# ARG PIP_TOKEN
+
+RUN --mount=type=secret,id=pip_token \
+    TOKEN="$(cat /run/secrets/pip_token)" && \
+    echo "secret length: ${#TOKEN}"
+```
+
+```bash
+docker build --secret id=pip_token,src=./token.txt -t private-app:1.0 .
+```
+
+시크릿 파일은 해당 `RUN` 명령이 실행되는 동안만 `/run/secrets/<id>`에 임시 마운트되고 명령 종료 즉시 사라집니다. 빌드 로그에 비밀값 자체가 출력되지 않도록 명령에서도 값을 직접 `echo`하지 않습니다.
+
+## HEALTHCHECK와 restart·리소스 제한으로 장애 복구 기준 설정하기
+
+프로세스가 살아 있어도 응답이 멈춘 컨테이너를 감지하고 메모리 누수로 호스트 전체가 영향을 받지 않게 하려면 `HEALTHCHECK`, `restart`, 리소스 제한을 함께 설정합니다.
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY app.py .
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+CMD ["python", "app.py"]
+```
+
+```yaml
+# compose.yaml
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+```
+
+`restart: always`는 사용자가 직접 `docker stop`으로 멈춘 컨테이너도 Docker 데몬 재시작 시 다시 띄웁니다. 운영·로컬 모두에서는 수동 중지를 존중하는 `unless-stopped`가 예측하기 쉽습니다.
+
+## 사용자 정의 네트워크(internal: true)로 DB 접근 경계 잠그기
+
+외부 트래픽을 받는 리버스 프록시와 내부 데이터베이스를 같은 네트워크에 두지 않고 접근 경로를 분리하려면 사용자 정의 네트워크를 나누고 백엔드 네트워크에 `internal: true`를 지정합니다.
+
+```yaml
+# compose.yaml
+services:
+  proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    networks:
+      - frontend
+  api:
+    build: .
+    networks:
+      - frontend
+      - backend
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?비밀번호 필요}
+    networks:
+      - backend
+
+networks:
+  frontend:
+  backend:
+    internal: true
+```
+
+이 구성에서 `proxy`는 `api`와만 통신할 수 있고 `db`에는 직접 접근할 수 없습니다. 또한 `backend` 네트워크는 `internal: true`로 외부 인터넷 라우팅이 차단되어, DB 컨테이너의 불필요한 외부 통신도 함께 막아 줍니다.
+
+공식 [Docker Build 모범 사례](https://docs.docker.com/build/building/best-practices/)와 [Compose 네트워킹 문서](https://docs.docker.com/compose/how-tos/networking/)를 기준으로 구성했습니다.

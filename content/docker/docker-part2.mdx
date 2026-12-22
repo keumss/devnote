@@ -1,0 +1,203 @@
+---
+title: "Part 2. 중급: Compose로 멀티 컨테이너 스택 연결하기"
+---
+
+## compose.yaml로 여러 서비스를 한 번에 정의하고 실행하기
+
+웹 API, 데이터베이스, 캐시처럼 함께 동작하는 여러 컨테이너를 매번 긴 `docker run` 명령으로 띄우지 않고 선언적으로 관리할 때 `compose.yaml`을 작성합니다. Compose Specification 기준에서는 최상위 `version:` 키를 생략하고 `services:`부터 선언합니다.
+
+```yaml
+# compose.yaml
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      REDIS_URL: redis://cache:6379/0
+  cache:
+    image: redis:7-alpine
+```
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose down
+```
+
+Compose v2/v5에서는 하이픈 없는 `docker compose` 서브커맨드를 사용합니다. `docker compose down`은 이 프로젝트가 만든 컨테이너와 기본 네트워크를 한 번에 정리합니다.
+
+## 서비스 이름으로 컨테이너 간 내부 네트워크 통신하기
+
+Compose 스택 안의 컨테이너끼리 통신할 때는 `localhost`나 고정 IP가 아니라 `compose.yaml`에 적은 **서비스 이름**을 호스트명으로 사용합니다. Compose는 프로젝트마다 전용 브리지 네트워크를 만들고 내장 DNS로 서비스 이름을 각 컨테이너 IP로 해석합니다.
+
+```yaml
+# compose.yaml
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://app:devpass@db:5432/app
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: devpass
+      POSTGRES_DB: app
+```
+
+`db` 서비스에 `ports:`를 적지 않으면 호스트 외부에서는 직접 접속할 수 없고, 같은 Compose 네트워크에 속한 `api` 컨테이너만 `db:5432`로 접근할 수 있습니다. 호스트에서 접속할 필요가 없는 내부 서비스는 `ports:`를 열지 않는 것이 안전합니다.
+
+## named volume과 bind mount로 영속 데이터·개발 코드 구분하기
+
+데이터베이스처럼 컨테이너가 관리하는 영속 데이터는 **named volume**에, 로컬에서 편집하며 즉시 반영할 소스 코드는 **bind mount**에 연결합니다.
+
+```yaml
+# compose.yaml
+services:
+  api:
+    build: .
+    volumes:
+      - ./src:/app/src:ro
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: devpass
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+volumes:
+  db_data:
+```
+
+`docker compose down`은 `db_data` 볼륨을 보존하고, `docker compose down -v`는 선언된 볼륨까지 삭제합니다. 컨테이너가 호스트 코드를 실수로 수정할 필요가 없다면 `:ro`(읽기 전용) 옵션을 붙여 경계를 분명히 합니다.
+
+## healthcheck와 depends_on condition으로 시작 순서 보장하기
+
+API 컨테이너가 데이터베이스 준비가 끝나기 전에 연결을 시도해 실패하는 시작 경합을 막으려면 `healthcheck`와 `depends_on`의 `condition: service_healthy`를 함께 설정합니다.
+
+```yaml
+# compose.yaml
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: devpass
+      POSTGRES_DB: app
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+```
+
+단순 배열 형태인 `depends_on: [db]`만 적으면 Compose는 `db` 컨테이너 프로세스가 시작되자마자 `api`를 띄우므로, PostgreSQL이 초기화되는 몇 초 동안 연결 오류가 날 수 있습니다. 실제 서비스 준비 여부는 반드시 `healthcheck` 명령으로 확인합니다.
+
+## .env와 env_file로 환경별 설정 분리하기
+
+비밀번호나 포트처럼 환경마다 달라지는 값을 `compose.yaml`에 직접 쓰지 않으려면 `.env` 파일의 변수 치환(`${VAR}`)과 `env_file`을 활용합니다. 필수 값이 비어 있을 때 기동 전에 즉시 실패시키려면 `${VAR:?메시지}` 문법을 사용합니다.
+
+```dotenv
+# .env.example
+APP_PORT=8000
+POSTGRES_USER=app
+POSTGRES_DB=app
+POSTGRES_PASSWORD=change-me
+```
+
+```yaml
+# compose.yaml
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 설정하세요}
+  api:
+    build: .
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file:
+      - .env
+```
+
+```bash
+docker compose config
+```
+
+```text
+# .env에 POSTGRES_PASSWORD가 비어 있을 때
+error while interpolating services.db.environment.POSTGRES_PASSWORD: required variable POSTGRES_PASSWORD is missing a value: POSTGRES_PASSWORD를 설정하세요
+```
+
+실제 비밀값이 담긴 `.env`는 `.gitignore`와 `.dockerignore`에 모두 등록하고, 저장소에는 키 목록과 예시 값만 담은 `.env.example`만 커밋합니다.
+
+## docker compose logs·exec·run으로 스택 운영하고 일회성 작업 실행하기
+
+실행 중인 스택의 문제를 진단하거나 테스트·마이그레이션 같은 일회성 명령을 실행할 때 `logs`, `exec`, `run --rm`을 역할에 맞게 구분해 사용합니다.
+
+```bash
+# 특정 서비스의 최근 로그 추적
+docker compose logs -f --tail 50 api
+
+# 실행 중인 db 컨테이너 안에서 SQL 실행
+docker compose exec db psql -U app -d app -c "SELECT 1;"
+
+# 새 일회성 컨테이너에서 테스트 실행 후 자동 삭제
+docker compose run --rm api pytest
+```
+
+`exec`는 이미 떠 있는 컨테이너 내부에서 명령을 실행하고, `run --rm`은 의존 서비스를 먼저 준비한 뒤 새 컨테이너에서 단발성 작업을 돌리고 종료 시 컨테이너를 정리합니다.
+
+## compose.override.yaml과 profiles로 개발·선택 서비스 분리하기
+
+기본 스택 구성은 `compose.yaml`에 두고, 로컬 개발 전용 바인드 마운트나 디버그 옵션은 `compose.override.yaml`로 분리합니다. DB 관리 UI처럼 필요할 때만 띄울 보조 서비스는 `profiles`로 묶습니다.
+
+```yaml
+# compose.yaml
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+  adminer:
+    image: adminer:4.8.1
+    ports:
+      - "8081:8080"
+    profiles:
+      - tools
+```
+
+```yaml
+# compose.override.yaml (docker compose up 실행 시 자동 병합)
+services:
+  api:
+    environment:
+      APP_ENV: development
+    volumes:
+      - ./src:/app/src
+```
+
+```bash
+# 로컬 개발 기본 기동 (compose.yaml + compose.override.yaml 자동 병합, adminer 제외)
+docker compose up -d
+
+# 필요할 때만 tools 프로필 포함해 기동
+docker compose --profile tools up -d
+
+# 운영과 동일하게 기본 파일만 적용
+docker compose -f compose.yaml up -d
+```
+
+`-f compose.yaml`을 명시하면 `compose.override.yaml` 자동 병합을 건너뛰므로, 개발용 바인드 마운트가 운영 설정에 섞이지 않습니다.
+
+공식 [Docker Compose 문서](https://docs.docker.com/compose/)와 [Compose Specification](https://docs.docker.com/reference/compose-file/)을 기준으로 구성했습니다.
