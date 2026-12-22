@@ -1,12 +1,16 @@
-import { render, within } from '@testing-library/react';
+import { cleanup, render, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { navData } from '../content';
 import { getNotePath } from '../navigation';
 import LearningSectionCard from './LearningSectionCard';
 
 describe('LearningSectionCard', () => {
-  it('renders section title and links to section first note route', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders section title, note count, focus ring, and links to section first note route', () => {
     const section = navData[0];
     const { getByRole } = render(
       <MemoryRouter>
@@ -17,22 +21,57 @@ describe('LearningSectionCard', () => {
     const firstNote = section.notes[0];
 
     const sectionLink = within(card).getByRole('link', {
-      name: (name) => name.includes(section.title),
+      name: (name) => name.includes(section.title) && name.includes(`${section.notes.length}개`),
     });
     expect(sectionLink).toHaveAttribute(
       'href',
       getNotePath(section.id, firstNote.id),
     );
+    expect(sectionLink).toHaveClass('focus-visible:ring-2');
   });
 
-  it('renders isCurrentSection badge when isCurrentSection is true', () => {
+  it('renders a non-wrapping isCurrentSection badge when isCurrentSection is true', () => {
     const section = navData[0];
-    const { getByText } = render(
+    const { getByRole, getByText } = render(
       <MemoryRouter>
         <LearningSectionCard section={section} index={0} isCurrentSection />
       </MemoryRouter>,
     );
-    expect(getByText('학습 중')).toBeInTheDocument();
+    const badge = getByText('학습 중');
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveClass('shrink-0', 'whitespace-nowrap');
+    expect(
+      getByRole('link', {
+        name: (name) => name.includes(section.title) && name.includes('학습 중'),
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('links directly to continueTarget note and topic hash when provided', () => {
+    const section = navData.find(candidate => candidate.notes.length > 1) ?? navData[0];
+    const targetNote = section.notes[1] ?? section.notes[0];
+    const { getByRole, getByText } = render(
+      <MemoryRouter>
+        <LearningSectionCard
+          section={section}
+          index={0}
+          continueTarget={{
+            note: targetNote,
+            topicId: 'sample-topic',
+            topicTitle: '샘플 토픽',
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    const sectionLink = getByRole('link', {
+      name: (name) => name.includes(section.title) && name.includes('학습 중'),
+    });
+    expect(sectionLink).toHaveAttribute(
+      'href',
+      `${getNotePath(section.id, targetNote.id)}#${encodeURIComponent('sample-topic')}`,
+    );
+    expect(getByText(`이어서: ${targetNote.navigationLabel ?? targetNote.displayTitle}`)).toBeInTheDocument();
   });
 
   it('changes card surfaces immediately while keeping text transitions', () => {
