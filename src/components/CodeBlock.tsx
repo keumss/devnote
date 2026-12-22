@@ -55,7 +55,7 @@ export default memo(function CodeBlock({
       <div className="custom-scrollbar relative leading-relaxed overflow-x-auto syntax-highlighter-container">
         <pre
           {...preProps}
-          className={`${preProps?.className ?? ''} m-0 min-w-max bg-transparent p-4 text-xs leading-relaxed`}
+          className={`${preProps?.className ?? ''} m-0 min-w-max bg-transparent p-4 text-[13px] sm:text-sm leading-relaxed`}
           tabIndex={preProps?.tabIndex ?? 0}
         >
           {children}

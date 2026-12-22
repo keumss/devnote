@@ -23,7 +23,7 @@ export default function MobileNavDrawer({ isOpen, onClose, activeSectionId, acti
 
   return (
     <div
-      className={`fixed inset-0 z-40 transition-[visibility] duration-200 lg:hidden ${
+      className={`fixed inset-0 z-[60] transition-[visibility] duration-200 lg:hidden ${
         isOpen ? 'visible' : 'invisible pointer-events-none delay-200'
       }`}
       aria-hidden={isOpen ? undefined : true}
@@ -48,7 +48,7 @@ export default function MobileNavDrawer({ isOpen, onClose, activeSectionId, acti
       >
         <div className="flex-1 overflow-y-auto pt-6 px-6 pb-12 custom-scrollbar">
               <div className="flex items-center justify-between gap-2 mb-6 px-1">
-                <div className="flex items-center gap-2 text-slate-800 dark:text-dark-slate-200 font-semibold text-sm uppercase tracking-wider">
+                <div className="flex items-center gap-2 text-slate-800 dark:text-dark-slate-200 font-semibold text-[15px] uppercase tracking-wider">
                   <BookOpen size={16} />
                   <span id="mobile-navigation-title">학습 노트</span>
                 </div>

@@ -20,6 +20,7 @@ describe('MobileNavDrawer', () => {
     );
 
     await waitFor(() => expect(getByRole('button', { name: '모바일 내비게이션 닫기' })).toHaveFocus());
+    expect(getByRole('dialog').parentElement).toHaveClass('z-[60]');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledOnce();
 

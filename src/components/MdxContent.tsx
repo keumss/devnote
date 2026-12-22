@@ -16,7 +16,7 @@ function Heading({ children, className, ...props }: ComponentProps<'h2'>) {
   return (
     <h2
       {...props}
-      className={`topic-heading scroll-mt-24 text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-dark-slate-300 ${className ?? ''}`}
+      className={`topic-heading scroll-mt-24 text-xl font-bold tracking-tight text-slate-900 dark:text-dark-slate-300 ${className ?? ''}`}
     >
       {children}
     </h2>
@@ -52,7 +52,7 @@ function InlineCode({ children, className, ...props }: ComponentProps<'code'>) {
 
 function Paragraph({ children }: { children?: ReactNode }) {
   return (
-    <p className="mb-5 text-sm sm:text-base text-slate-600 dark:text-dark-slate-400 leading-relaxed">
+    <p className="mb-5 text-base text-slate-600 dark:text-dark-slate-400 leading-relaxed">
       {children}
     </p>
   );
@@ -148,12 +148,12 @@ export const mdxComponents: MDXComponents = {
     </td>
   ),
   ul: ({ children, ...props }) => (
-    <ul {...props} className="mb-5 ml-6 list-disc space-y-2 text-slate-600 dark:text-dark-slate-400">
+    <ul {...props} className="mb-5 ml-6 list-disc space-y-2 text-base leading-relaxed text-slate-600 dark:text-dark-slate-400">
       {children}
     </ul>
   ),
   ol: ({ children, ...props }) => (
-    <ol {...props} className="mb-5 ml-6 list-decimal space-y-2 text-slate-600 dark:text-dark-slate-400">
+    <ol {...props} className="mb-5 ml-6 list-decimal space-y-2 text-base leading-relaxed text-slate-600 dark:text-dark-slate-400">
       {children}
     </ol>
   ),

@@ -23,7 +23,7 @@ export default function TopicNav({
     <nav aria-label="이 노트의 목차" className="space-y-3.5">
       {!compact && (
         <div className="space-y-1.5 px-0.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-dark-slate-400">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-dark-slate-400">
             <span className="font-medium text-slate-600 dark:text-dark-slate-400">학습 진행</span>
             <span className="font-bold text-indigo-600 dark:text-dark-indigo-400">
               {currentIndex + 1} / {topics.length} ({progressPercent}%)
@@ -49,13 +49,13 @@ export default function TopicNav({
                   onClick={() => onSelectTopic(topic.id)}
                   aria-label={`${index + 1}번 토픽: ${topic.title}`}
                   aria-current={isActive ? 'location' : undefined}
-                  className={`group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs leading-normal outline-none transition-[color] duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
+                  className={`group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm xl:text-[13px] leading-normal outline-none transition-[color] duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
                     isActive
                       ? 'bg-indigo-50/80 font-normal text-indigo-600 dark:bg-dark-indigo-500/10 dark:text-dark-indigo-300'
                       : 'text-slate-600 font-normal hover:bg-slate-100 hover:text-slate-900 dark:text-dark-slate-400 dark:hover:bg-dark-slate-800/50 dark:hover:text-dark-slate-200'
                   }`}
                 >
-                  <span className={`mt-0.5 shrink-0 text-[10px] font-bold ${
+                  <span className={`mt-0.5 shrink-0 text-xs xl:text-[11px] font-bold ${
                     isActive ? 'text-indigo-500 dark:text-dark-indigo-400' : 'text-slate-400 dark:text-dark-slate-500'
                   }`}>
                     {String(index + 1).padStart(2, '0')}
