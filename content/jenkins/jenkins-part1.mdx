@@ -1,0 +1,227 @@
+---
+title: "Part 1. 기초: Jenkins 실행과 Declarative Pipeline 작성하기"
+---
+
+Jenkins는 코드 변경이 들어올 때마다 빌드·테스트·패키징·배포를 자동으로 실행하는 오픈소스 CI/CD 자동화 서버입니다. 파이프라인 정의를 Git 저장소의 `Jenkinsfile`로 버전 관리할 수 있어 온프레미스, 자체 클라우드, 하이브리드 인프라에서 유연하게 쓰입니다. 이 섹션은 공식 LTS 이미지(`jenkins/jenkins:lts-jdk21`)와 Declarative Pipeline 문법을 기준으로 구성했습니다.
+
+## jenkins/jenkins:lts-jdk21 컨테이너로 로컬 Jenkins 실행하기
+
+로컬에서 Jenkins 컨트롤러를 빠르게 띄우고 설정·플러그인·빌드 이력을 유지할 때 공식 LTS 이미지와 Named Volume을 `compose.yaml`로 묶어 실행합니다.
+
+```yaml
+# compose.yaml
+services:
+  jenkins:
+    image: jenkins/jenkins:lts-jdk21
+    ports:
+      - "8080:8080"
+      - "50000:50000"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+    restart: unless-stopped
+
+volumes:
+  jenkins_home:
+```
+
+```bash
+docker compose up -d
+docker compose exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+```
+
+`jenkins/jenkins:latest` 태그는 주간 개발 릴리스이므로 안정적인 운영·학습에는 `lts-jdk21` 태그를 사용합니다. `8080`은 웹 대시보드, `50000`은 인바운드 에이전트 연결 포트이며, `/var/jenkins_home`을 볼륨에 연결해야 컨테이너를 재생성해도 설정과 플러그인이 유지됩니다.
+
+## pipeline·agent·stages로 첫 Jenkinsfile 작성하기
+
+빌드와 테스트 단계를 웹 UI 클릭 대신 코드로 관리하려면 저장소 루트에 `Jenkinsfile`을 두고 Declarative Pipeline의 필수 골격(`pipeline`, `agent`, `stages`, `stage`, `steps`)을 선언합니다.
+
+```groovy
+// Jenkinsfile
+pipeline {
+    agent any
+
+    stages {
+        stage('Build') {
+            steps {
+                echo '의존성을 준비합니다.'
+                sh 'python3 --version'
+            }
+        }
+        stage('Test') {
+            steps {
+                sh 'pytest -q'
+            }
+        }
+    }
+}
+```
+
+```text
+[Pipeline] stage (Build)
+의존성을 준비합니다.
++ python3 --version
+Python 3.12.x
+[Pipeline] stage (Test)
++ pytest -q
+```
+
+Declarative Pipeline은 정해진 블록 구조를 컴파일 시점에 검사하므로 팀 전체가 일관된 형식을 유지하기 쉽습니다. `agent any`는 사용 가능한 아무 에이전트에 작업을 할당하며, `sh` 단계가 `0`이 아닌 종료 코드를 반환하면 즉시 빌드가 실패합니다.
+
+## environment 블록으로 파이프라인·스테이지 환경 변수 관리하기
+
+빌드 전반에서 공유할 설정 값이나 특정 스테이지에서만 쓸 변수를 선언할 때 `environment` 블록을 사용합니다. Jenkins가 기본 제공하는 `BUILD_NUMBER`, `BRANCH_NAME`, `GIT_COMMIT` 같은 내장 변수도 함께 참조할 수 있습니다.
+
+```groovy
+// Jenkinsfile
+pipeline {
+    agent any
+
+    environment {
+        APP_NAME = 'devnote-api'
+        APP_ENV  = 'ci'
+    }
+
+    stages {
+        stage('Inspect') {
+            environment {
+                STAGE_TAG = 'smoke'
+            }
+            steps {
+                sh 'echo "$APP_NAME ($APP_ENV/$STAGE_TAG) #$BUILD_NUMBER"'
+            }
+        }
+    }
+}
+```
+
+```text
+devnote-api (ci/smoke) #12
+```
+
+최상위 `environment` 변수는 모든 스테이지에서, `stage` 내부의 `environment` 변수는 해당 스테이지에서만 유효합니다. 쉘 명령(`sh`)에서 환경 변수를 읽을 때는 작은따옴표(`'...'`)를 써서 Groovy가 아니라 쉘이 직접 변수를 확장하게 두는 습관이 안전합니다.
+
+## post 블록으로 성공·실패·항상 실행할 후처리 나누기
+
+빌드가 중간에 실패하더라도 임시 파일을 정리하거나, 성공·실패 여부에 따라 다른 알림을 보낼 때 `post` 블록을 사용합니다.
+
+```groovy
+// Jenkinsfile
+pipeline {
+    agent any
+
+    stages {
+        stage('Test') {
+            steps {
+                sh 'pytest -q'
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo "빌드 성공: #${env.BUILD_NUMBER}"
+        }
+        failure {
+            echo "빌드 실패: #${env.BUILD_NUMBER} 로그를 확인하세요."
+        }
+        changed {
+            echo "이전 빌드와 상태가 달라졌습니다: ${currentBuild.currentResult}"
+        }
+    }
+}
+```
+
+`post`는 파이프라인 최상위뿐 아니라 개별 `stage` 안에도 둘 수 있습니다. `cleanWs()`(Workspace Cleanup 플러그인)를 `always`에 두면 이전 빌드의 잔여 파일이 다음 빌드에 섞이는 문제를 막을 수 있습니다.
+
+## parameters와 input으로 수동 실행 옵션·배포 승인 추가하기
+
+배포 대상 환경처럼 실행 시점에 선택할 옵션이 필요할 때는 `parameters`를, 운영 반영 직전에 담당자 승인을 받아야 할 때는 `input`을 사용합니다.
+
+```groovy
+// Jenkinsfile
+pipeline {
+    agent any
+
+    parameters {
+        choice(name: 'TARGET', choices: ['staging', 'prod'], description: '배포 환경')
+        booleanParam(name: 'RUN_SMOKE', defaultValue: true, description: '스모크 테스트 실행')
+    }
+
+    stages {
+        stage('Approve') {
+            steps {
+                input message: '선택한 환경으로 배포를 진행할까요?', ok: '배포 승인'
+            }
+        }
+        stage('Deploy') {
+            steps {
+                echo "대상 환경: ${params.TARGET}, 스모크: ${params.RUN_SMOKE}"
+            }
+        }
+    }
+}
+```
+
+`parameters`를 처음 추가한 `Jenkinsfile`은 한 번 실행되어야 Jenkins UI에 `Build with Parameters` 버튼이 나타납니다. `input`을 `agent`가 할당된 스테이지 안에서 오래 기다리면 에이전트 슬롯이 점유되므로, 실무에서는 `agent none`과 함께 대기하거나 `timeout`을 반드시 감쌉니다.
+
+## junit과 archiveArtifacts로 테스트 리포트·빌드 산출물 보존하기
+
+테스트 실패 추이를 대시보드에서 추적하고 빌드 결과물을 다운로드 가능하게 남길 때 `post` 블록에서 `junit`과 `archiveArtifacts`를 호출합니다.
+
+```groovy
+// Jenkinsfile
+pipeline {
+    agent any
+
+    stages {
+        stage('Build & Test') {
+            steps {
+                sh 'pytest --junitxml=reports/junit.xml'
+                sh 'mkdir -p dist && echo "v1.0" > dist/release.txt'
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: false, testResults: 'reports/junit.xml'
+        }
+        success {
+            archiveArtifacts artifacts: 'dist/**', fingerprint: true
+        }
+    }
+}
+```
+
+테스트가 실패해도 실패 원인을 UI에서 볼 수 있도록 `junit`은 `always`에 둡니다. 반면 배포 산출물은 검증을 통과한 경우에만 남기기 위해 `success`에서 `archiveArtifacts`를 실행하며, `fingerprint: true`를 켜면 산출물이 어느 빌드에서 생성됐는지 추적할 수 있습니다.
+
+## triggers로 스케줄(cron)과 폴링·웹훅 실행 연결하기
+
+야간 정기 빌드를 예약하거나 저장소 변경을 감지해 파이프라인을 자동 실행할 때 `triggers` 블록을 선언합니다.
+
+```groovy
+// Jenkinsfile
+pipeline {
+    agent any
+
+    triggers {
+        // 평일 새벽 2시경 해시 분산 실행
+        cron('H 2 * * 1-5')
+    }
+
+    stages {
+        stage('Nightly Check') {
+            steps {
+                sh 'pytest -q'
+            }
+        }
+    }
+}
+```
+
+크론 표현식의 `H`(Hash)는 작업 이름의 해시값으로 분·시를 분산시켜 여러 파이프라인이 정각에 동시에 몰리는 부하를 줄여 줍니다. 코드 푸시 즉시 빌드를 띄우려면 주기적으로 저장소를 확인하는 `pollSCM` 대신 Git 저장소의 웹훅(Webhook)을 연결하는 편이 서버 부하와 지연 시간 모두 유리합니다.
+
+공식 [Jenkins Docker 설치 가이드](https://www.jenkins.io/doc/book/installing/docker/)와 [Pipeline Syntax 문서](https://www.jenkins.io/doc/book/pipeline/syntax/)를 기준으로 구성했습니다.
