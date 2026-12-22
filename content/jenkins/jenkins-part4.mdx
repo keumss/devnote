@@ -2,79 +2,279 @@
 title: "Part 4. 실전: Docker 기반 Python 서비스 CI/CD 파이프라인 완성하기"
 ---
 
-이번에는 `app-ci/` 디렉터리에 로컬 검증용 Jenkins LTS 환경(`compose.yaml`)과 실무용 `Jenkinsfile`을 완성합니다. 목표는 Pull Request에서는 린트·단위 테스트를 Docker 컨테이너에서 병렬 검증하고, `main` 브랜치에서는 Docker 이미지 빌드·스모크 테스트를 거쳐 `input`·`milestone`·`lock`·`credentials()`로 보호된 배포 단계까지 수행하는 파이프라인을 만들고, `docker compose config`와 Jenkins Declarative Linter로 무결성을 검증하는 것입니다.
+이번에는 `app-ci/` 디렉터리에 최소 Python 3.12 HTTP API와 로컬 Jenkins CI/CD 스택(컨트롤러 + SSH Docker 에이전트 + DinD + 로컬 레지스트리)을 묶어, 외부 계정 없이 로컬에서 전체 파이프라인을 직접 실행·승인·검증합니다. 목표는 병렬 Lint·`pytest`(JUnit 수집), DinD 환경에서의 이미지 빌드·스모크 테스트·후보 태그(`:rc`) 푸시, `input`·`milestone`·`lock`으로 보호된 릴리스 승격, 그리고 API Token 기반 Declarative Linter 오류 검증까지 한 흐름으로 완성하는 것입니다.
 
-아래 `Jenkinsfile` 블록은 순서대로 하나의 `Jenkinsfile`에 이어 붙입니다.
+아래 파일들은 `app-ci/` 디렉터리 구조에 맞춰 순서대로 작성하며, `Jenkinsfile` 블록은 하나의 `app-ci/Jenkinsfile`에 이어 붙입니다.
 
-## compose.yaml과 Jenkinsfile 기본 골격·options 준비하기
+## 프로젝트 구조와 Python 서비스·Dockerfile 준비하기
 
-먼저 로컬에서 Jenkins LTS 컨트롤러를 띄울 `compose.yaml`을 준비하고, `Jenkinsfile` 최상위에 `agent none`, 타임아웃·동시 빌드 방지·로그 보관 정책(`options`), 공통 환경 변수(`environment`)를 선언합니다.
+먼저 CI 파이프라인이 테스트·빌드할 최소 Python 3.12 서비스(`app.py`, `test_app.py`, `requirements-dev.txt`, `Dockerfile`)를 준비합니다.
+
+```text
+app-ci/
+├── app.py
+├── test_app.py
+├── requirements-dev.txt
+├── Dockerfile
+├── Jenkinsfile
+└── ci/
+    ├── Dockerfile.jenkins
+    ├── Dockerfile.agent
+    ├── jenkins.yaml
+    └── compose.yaml
+```
+
+```python
+# app.py
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+def health_payload() -> dict[str, str]:
+    return {'status': 'ok'}
+
+
+class AppHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path != '/health':
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = json.dumps(health_payload()).encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == '__main__':
+    HTTPServer(('0.0.0.0', 8000), AppHandler).serve_forever()
+```
+
+```python
+# test_app.py
+from app import health_payload
+
+
+def test_health_payload() -> None:
+    assert health_payload() == {'status': 'ok'}
+```
+
+```text
+# requirements-dev.txt
+pytest==8.3.5
+```
+
+```dockerfile
+# Dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+RUN groupadd --system app && useradd --system --gid app app
+COPY --chown=app:app app.py .
+USER app
+EXPOSE 8000
+CMD ["python", "app.py"]
+```
+
+서비스 코드는 표준 라이브러리만으로 `/health` 엔드포인트를 제공하고, 이미지는 비루트(`app`) 계정으로 실행하도록 구성합니다.
+
+## Jenkins 컨트롤러·SSH 에이전트·DinD·로컬 레지스트리 구성하기
+
+`ci/` 디렉터리에 필수 플러그인을 사전 설치하는 `Dockerfile.jenkins`, Docker CLI를 포함한 `Dockerfile.agent`, 컨트롤러·에이전트를 자동 설정하는 `jenkins.yaml`(JCasC), 그리고 4개 서비스를 묶는 `compose.yaml`을 작성합니다.
+
+```dockerfile
+# ci/Dockerfile.jenkins
+FROM jenkins/jenkins:lts-jdk21
+USER root
+RUN git config --system --add safe.directory /repo
+USER jenkins
+RUN jenkins-plugin-cli --plugins \
+    workflow-aggregator \
+    git \
+    junit \
+    docker-workflow \
+    ws-cleanup \
+    timestamper \
+    lockable-resources \
+    pipeline-milestone-step \
+    configuration-as-code \
+    ssh-slaves
+```
+
+```dockerfile
+# ci/Dockerfile.agent
+FROM jenkins/ssh-agent:jdk21
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends docker.io git \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system --add safe.directory /repo
+ENTRYPOINT ["sh", "-c", "chown -R jenkins:jenkins /home/jenkins/agent && exec setup-sshd"]
+```
 
 ```yaml
-# compose.yaml
+# ci/jenkins.yaml
+jenkins:
+  systemMessage: "DevNote Local CI Controller (JCasC)"
+  numExecutors: 0
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD:-devpass}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  nodes:
+    - permanent:
+        name: "linux-docker"
+        labelString: "linux-docker"
+        numExecutors: 2
+        remoteFS: "/home/jenkins/agent"
+        retentionStrategy: "always"
+        launcher:
+          ssh:
+            host: "agent"
+            port: 22
+            credentialsId: "agent-ssh-key"
+            sshHostKeyVerificationStrategy:
+              manuallyTrustedKeyVerificationStrategy:
+                requireInitialManualTrust: false
+        nodeProperties:
+          - envVars:
+              env:
+                - key: "DOCKER_HOST"
+                  value: "tcp://docker:2375"
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - basicSSHUserPrivateKey:
+              scope: SYSTEM
+              id: "agent-ssh-key"
+              username: "jenkins"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${readFile:/run/secrets/agent_key}"
+
+unclassified:
+  location:
+    url: "http://localhost:8080/"
+```
+
+```yaml
+# ci/compose.yaml
 services:
+  docker:
+    image: docker:27-dind
+    privileged: true
+    command: ["--insecure-registry=registry:5000"]
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - agent_workspace:/home/jenkins/agent
+
+  registry:
+    image: registry:2
+    ports:
+      - "5000:5000"
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    environment:
+      JENKINS_AGENT_SSH_PUBKEY: ${AGENT_SSH_PUBKEY:?AGENT_SSH_PUBKEY를 설정하세요}
+    volumes:
+      - agent_workspace:/home/jenkins/agent
+      - ..:/repo:ro
+
   jenkins:
-    image: jenkins/jenkins:lts-jdk21
+    build:
+      context: .
+      dockerfile: Dockerfile.jenkins
+    depends_on:
+      - docker
+      - agent
+      - registry
     ports:
       - "8080:8080"
-      - "50000:50000"
+    environment:
+      JAVA_OPTS: "-Djenkins.install.runSetupWizard=false"
+      CASC_JENKINS_CONFIG: /var/jenkins_home/casc_configs/jenkins.yaml
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:-devpass}
     volumes:
       - jenkins_home:/var/jenkins_home
-    restart: unless-stopped
+      - ./jenkins.yaml:/var/jenkins_home/casc_configs/jenkins.yaml:ro
+      - ./agent_key:/run/secrets/agent_key:ro
+      - ..:/repo:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/login >/dev/null"]
       interval: 10s
       timeout: 5s
-      retries: 12
+      retries: 18
 
 volumes:
   jenkins_home:
+  agent_workspace:
 ```
 
+`jenkins.yaml`에서 컨트롤러의 `numExecutors`를 `0`으로 잠그고 `agent-ssh-key` 자격 증명을 `SYSTEM` 범위로 제한해 파이프라인이 에이전트 SSH 키를 읽지 못하게 차단합니다. `agent`와 `docker`(DinD)가 `agent_workspace` 볼륨을 같은 경로(`/home/jenkins/agent`)에 공유하므로 `agent { docker }` 단계가 워크스페이스를 그대로 마운트할 수 있습니다. (운영 환경에서는 `DOCKER_TLS_CERTDIR` TLS 인증서와 외부 HTTPS 레지스트리를 사용합니다.)
+
+## Jenkinsfile 기본 정책과 parallel 검증 스테이지 작성하기
+
+이제 `app-ci/Jenkinsfile`을 작성합니다. 최상위 `options`의 `timeout`은 승인 스테이지(30분)보다 큰 `60분`으로 설정하고, `Verify` 스테이지에서 `python:3.12-slim` 컨테이너 안에 `.venv`를 만들어 비루트 권한으로 Lint와 `pytest`를 병렬 실행합니다.
+
 ```groovy
-// Jenkinsfile (1/5: 기본 골격과 공통 정책)
+// Jenkinsfile (1/3: 기본 정책과 parallel 검증 스테이지)
 pipeline {
     agent none
 
     options {
-        timeout(time: 20, unit: 'MINUTES')
+        timeout(time: 60, unit: 'MINUTES')
         disableConcurrentBuilds(abortPrevious: true)
         buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '5'))
         timestamps()
     }
 
     environment {
-        APP_IMAGE = 'ghcr.io/example/memo-api'
+        APP_IMAGE = 'registry:5000/memo-api'
     }
 
     stages {
-```
-
-최상위를 `agent none`으로 두면 각 스테이지가 자신에게 필요한 Docker 이미지나 에이전트 라벨만 선택적으로 점유할 수 있습니다.
-
-## parallel 스테이지로 린트·단위 테스트 병렬 검증 구성하기
-
-모든 브랜치와 PR에서 가장 먼저 실행할 `Verify` 스테이지를 추가합니다. `python:3.12-slim` 컨테이너에서 `Lint`와 `Unit Test`를 병렬로 실행하고, 테스트 종료 시 JUnit 리포트를 항상 수집합니다.
-
-```groovy
-        // Jenkinsfile (2/5: stages 내부에 이어서 추가)
         stage('Verify') {
             failFast true
             parallel {
                 stage('Lint') {
-                    agent { docker { image 'python:3.12-slim' } }
+                    agent {
+                        docker {
+                            image 'python:3.12-slim'
+                            label 'linux-docker'
+                        }
+                    }
                     steps {
-                        sh 'python -m compileall -q .'
+                        sh 'python -m compileall -q app.py test_app.py'
                     }
                     post {
                         always { cleanWs() }
                     }
                 }
                 stage('Unit Test') {
-                    agent { docker { image 'python:3.12-slim' } }
+                    agent {
+                        docker {
+                            image 'python:3.12-slim'
+                            label 'linux-docker'
+                        }
+                    }
                     steps {
-                        sh 'pip install --no-cache-dir -r requirements-dev.txt'
-                        sh 'pytest -q --junitxml=reports/junit.xml'
+                        sh '''
+                            python -m venv .venv
+                            .venv/bin/pip install --no-cache-dir -r requirements-dev.txt
+                            .venv/bin/pytest -q --junitxml=reports/junit.xml
+                        '''
                     }
                     post {
                         always {
@@ -87,14 +287,14 @@ pipeline {
         }
 ```
 
-각 병렬 스테이지가 자신의 `post { always { cleanWs() } }`로 워크스페이스를 정리하므로, 최상위 `agent none` 설정과 충돌하지 않고 에이전트 디스크를 깨끗하게 유지합니다.
+각 병렬 스테이지가 `agent { docker }` 내부에서 `.venv`를 쓰므로 `-u root:root` 없이도 패키지 설치가 깔끔하게 동작하며, 스테이지별 `post { always { cleanWs() } }`로 워크스페이스를 회수합니다.
 
-## when 블록으로 main 브랜치 이미지 빌드·스모크 테스트 연결하기
+## main 브랜치 이미지 빌드·스모크 테스트·후보 태그 푸시 연결하기
 
-`main` 브랜치에서만 Docker 이미지를 빌드하고 컨테이너를 임시 기동해 `/health` 응답을 확인하는 스테이지를 추가합니다. `beforeAgent true`로 PR 빌드에서는 `linux-docker` 에이전트를 아예 할당하지 않습니다.
+`main` 브랜치에서만 Docker 이미지를 빌드하고, 임시 컨테이너 내부에서 `/health`를 재시도 검증한 뒤 통과한 이미지를 후보 태그(`:...-rc`)로 레지스트리에 푸시합니다.
 
 ```groovy
-        // Jenkinsfile (3/5: stages 내부에 이어서 추가)
+        // Jenkinsfile (2/3: stages 내부에 이어서 추가)
         stage('Build & Smoke Test') {
             when {
                 beforeAgent true
@@ -104,15 +304,24 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    TAG="${GIT_COMMIT:-local}-${BUILD_NUMBER}"
-                    IMAGE_REF="${APP_IMAGE}:${TAG}"
-                    docker build -t "$IMAGE_REF" .
+                    SHORT_SHA="$(git rev-parse --short HEAD)"
+                    CANDIDATE_REF="${APP_IMAGE}:${SHORT_SHA}-${BUILD_NUMBER}-rc"
+                    docker build -t "$CANDIDATE_REF" .
 
                     CONTAINER="smoke-${BUILD_NUMBER}"
                     trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true' EXIT
-                    docker run -d --name "$CONTAINER" -p 18000:8000 "$IMAGE_REF"
-                    sleep 2
-                    curl -sf http://127.0.0.1:18000/health
+                    docker run -d --name "$CONTAINER" "$CANDIDATE_REF"
+
+                    for i in 1 2 3 4 5; do
+                        if docker exec "$CONTAINER" python -c \
+                            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"; then
+                            break
+                        fi
+                        [ "$i" -eq 5 ] && exit 1
+                        sleep 1
+                    done
+
+                    docker push "$CANDIDATE_REF"
                 '''
             }
             post {
@@ -121,14 +330,14 @@ pipeline {
         }
 ```
 
-쉘 스크립트에 `set -eu`와 `trap '... EXIT'`를 두면 스모크 테스트가 실패해도 임시 컨테이너가 에이전트에 남지 않고 즉시 삭제됩니다.
+호스트 포트를 고정 바인딩하지 않고 `docker exec`로 컨테이너 내부 `/health`를 직접 점검하므로, DinD 환경이나 동시 빌드에서도 포트 충돌이 나지 않습니다. 또한 검증된 이미지를 후보 태그(`:rc`)로 레지스트리에 올려 두어야 다음 배포 스테이지가 다른 에이전트 노드에 배정되더라도 이미지가 유실되지 않습니다.
 
-## input·milestone·lock·credentials로 안전한 배포 승인 스테이지 추가하기
+## input·milestone·lock으로 승인·릴리스 승격과 post 마무리하기
 
-스모크 테스트를 통과한 `main` 빌드만 수동 승인(`Approve Prod`)을 거쳐 레지스트리에 푸시하고 배포(`Deploy Prod`)하도록 연결합니다. 승인 대기 스테이지는 `agent none`으로 실행해 에이전트 슬롯을 점유하지 않습니다.
+스모크 테스트를 통과한 빌드만 `Approve Prod`에서 수동 승인을 받고, `Publish Release`에서 후보 태그(`:rc`)를 릴리스 태그(`release-<빌드번호>`)로 승격해 푸시합니다.
 
 ```groovy
-        // Jenkinsfile (4/5: stages 내부에 이어서 추가)
+        // Jenkinsfile (3/3: stages 마무리 및 pipeline 최상위 post)
         stage('Approve Prod') {
             when {
                 branch 'main'
@@ -139,51 +348,39 @@ pipeline {
             }
             steps {
                 milestone(1)
-                input message: '운영 환경 배포를 승인할까요?', ok: '배포 진행'
+                input message: '운영 릴리스로 승격할까요?', ok: '승격 진행'
                 milestone(2)
             }
         }
 
-        stage('Deploy Prod') {
+        stage('Publish Release') {
             when {
                 beforeAgent true
                 branch 'main'
             }
             agent { label 'linux-docker' }
             options {
-                lock(resource: 'prod-deploy', inversePrecedence: true)
+                lock(resource: 'prod-release', inversePrecedence: true)
             }
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'registry-creds',
-                    usernameVariable: 'REG_USER',
-                    passwordVariable: 'REG_PASS'
-                )]) {
-                    sh '''
-                        set -eu
-                        TAG="${GIT_COMMIT:-local}-${BUILD_NUMBER}"
-                        IMAGE_REF="${APP_IMAGE}:${TAG}"
-                        printf "%s" "$REG_PASS" | docker login ghcr.io -u "$REG_USER" --password-stdin
-                        docker push "$IMAGE_REF"
-                        echo "deployed: $IMAGE_REF"
-                    '''
-                }
+                sh '''
+                    set -eu
+                    SHORT_SHA="$(git rev-parse --short HEAD)"
+                    CANDIDATE_REF="${APP_IMAGE}:${SHORT_SHA}-${BUILD_NUMBER}-rc"
+                    RELEASE_REF="${APP_IMAGE}:release-${BUILD_NUMBER}"
+
+                    docker pull "$CANDIDATE_REF"
+                    docker tag "$CANDIDATE_REF" "$RELEASE_REF"
+                    docker push "$RELEASE_REF"
+                    echo "published: $RELEASE_REF"
+                '''
             }
             post {
                 always { cleanWs() }
             }
         }
     }
-```
 
-비밀번호가 포함된 `sh` 블록은 반드시 작은따옴표(`'''...'''`)로 감싸 Groovy 보간을 막고, `docker login --password-stdin`으로 프로세스 인자에 비밀번호가 남지 않게 처리합니다.
-
-## post 블록으로 상태 알림 마무리하기
-
-마지막으로 파이프라인 최상위 `post` 블록을 닫아 빌드 성공·실패·상태 변경 결과를 요약 출력합니다.
-
-```groovy
-    // Jenkinsfile (5/5: pipeline 최상위 닫기)
     post {
         success {
             echo "파이프라인 성공: ${env.JOB_NAME} #${env.BUILD_NUMBER}"
@@ -198,39 +395,58 @@ pipeline {
 }
 ```
 
-최상위 `agent none` 환경에서는 `post` 안에 `sh`나 `cleanWs()`처럼 워크스페이스가 필요한 단계를 두지 않고, 에이전트 없이 동작하는 알림·로그 단계만 배치합니다.
+운영 환경에서 GHCR 같은 인증 레지스트리를 쓸 때는 `Publish Release`의 `sh` 블록을 Part 2에서 다룬 `withCredentials([usernamePassword(...)])`와 `printf "%s" "$REG_PASS" | docker login ... --password-stdin`으로 감싸 인증합니다. 최상위 `agent none` 구조이므로 최상위 `post`에는 워크스페이스가 필요 없는 알림 단계만 둡니다.
 
-## docker compose config와 Declarative Linter로 파이프라인 무결성 확인하기
+## 스택 기동·파이프라인 실제 실행·Linter 검증하고 정리하기
 
-`compose.yaml` 설정을 먼저 검증하고, Jenkins 컨트롤러에서 초기 마법사의 권장 플러그인(`Pipeline: Declarative` 포함) 설치를 마친 뒤 조립한 `Jenkinsfile`을 Declarative Pipeline Linter API로 검증합니다. 이어서 의도적으로 `agent`를 뺀 파일이 오류를 반환하는지도 함께 확인합니다.
+로컬 Git 저장소와 에이전트 SSH 키를 초기화한 뒤 CI 스택을 띄우고, Multibranch Pipeline을 실제로 실행·승인해 로컬 레지스트리에 릴리스 태그가 발행되는지 확인합니다. 이어서 Jenkins UI에서 발급한 **API Token**으로 Declarative Linter 정상·오류 검증까지 마칩니다.
 
 ```bash
-# 1. Compose 설정 검증 및 Jenkins 컨트롤러 기동
-docker compose config --quiet && echo "compose ok"
-docker compose up -d --wait
+# 1. 로컬 Git 저장소 초기화 및 에이전트용 SSH 키 생성 (app-ci/ 루트에서 실행)
+git init -b main
+git add app.py test_app.py requirements-dev.txt Dockerfile Jenkinsfile
+git commit -m "init app-ci"
 
-# 2. 초기 관리자 비밀번호 확인 (로컬 테스트용)
-PASS="$(docker compose exec -T jenkins cat /var/jenkins_home/secrets/initialAdminPassword)"
+ssh-keygen -t ed25519 -N "" -f ci/agent_key
+chmod 644 ci/agent_key # 로컬 컨테이너 UID 호환용
 
-# 3. 정상 Jenkinsfile 검증
-curl -sS -X POST -u "admin:${PASS}" \
+# 2. Compose 설정 검증 및 Jenkins·에이전트·DinD·레지스트리 기동
+AGENT_SSH_PUBKEY="$(cat ci/agent_key.pub)" docker compose -f ci/compose.yaml config --quiet && echo "compose ok"
+AGENT_SSH_PUBKEY="$(cat ci/agent_key.pub)" docker compose -f ci/compose.yaml up -d --build --wait
+```
+
+스택이 기동되면 `http://localhost:8080`에 `admin` / `devpass`로 로그인해 두 가지를 순서대로 진행합니다.
+
+1. **파이프라인 실제 실행**: `New Item → Multibranch Pipeline` 생성 → `Branch Sources → Git`에 Project Repository로 `file:///repo` 입력 후 저장 → `main` 빌드가 `Approve Prod`에서 대기하면 **승격 진행** 클릭.
+2. **API Token 발급 및 Linter 검증**: 우측 상단 `admin → Security → API Token`에서 토큰을 발급해 `$JENKINS_API_TOKEN`에 넣고 아래 명령으로 릴리스 태그와 Linter 정상·오류 응답을 확인합니다.
+
+```bash
+# 3. 로컬 레지스트리에 후보(:rc)와 릴리스 태그 발행 확인
+curl -sS http://localhost:5000/v2/memo-api/tags/list; echo
+
+# 4. API Token으로 정상 Jenkinsfile 및 agent 누락 파일 Linter 검증 (CSRF 오류 없음)
+curl -sS -X POST -u "admin:${JENKINS_API_TOKEN}" \
   -F "jenkinsfile=<Jenkinsfile" \
   http://localhost:8080/pipeline-model-converter/validate
 
-# 4. agent 누락 오류 Jenkinsfile 검증
 printf 'pipeline { stages { stage("S") { steps { echo "hi" } } } }\n' > broken.Jenkinsfile
-curl -sS -X POST -u "admin:${PASS}" \
+curl -sS -X POST -u "admin:${JENKINS_API_TOKEN}" \
   -F "jenkinsfile=<broken.Jenkinsfile" \
   http://localhost:8080/pipeline-model-converter/validate
 ```
 
 ```text
-compose ok
+{"name":"memo-api","tags":["9a4c21f-1-rc","release-1"]}
 Jenkinsfile successfully validated.
 Errors encountered validating Jenkinsfile:
 WorkflowScript: 1: Missing required section "agent" @ line 1, column 1.
 ```
 
-로컬 검증이 끝나면 `docker compose down -v`로 임시 Jenkins 컨테이너와 볼륨을 정리합니다. 실제 운영 환경에서는 초기 관리자 계정 대신 별도 API 토큰과 HTTPS 리버스 프록시를 사용합니다.
+실습이 끝나면 임시 파일과 컨테이너·볼륨을 모두 정리합니다.
 
-공식 [Jenkins Pipeline Syntax](https://www.jenkins.io/doc/book/pipeline/syntax/), [Using a Jenkinsfile](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/), [Pipeline Development Tools](https://www.jenkins.io/doc/book/pipeline/development/) 문서를 기준으로 구성했습니다.
+```bash
+rm -f broken.Jenkinsfile ci/agent_key ci/agent_key.pub
+AGENT_SSH_PUBKEY=unused docker compose -f ci/compose.yaml down -v
+```
+
+공식 [Jenkins Pipeline Syntax](https://www.jenkins.io/doc/book/pipeline/syntax/), [Using a Jenkinsfile](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/), [Jenkins Configuration as Code](https://www.jenkins.io/doc/book/managing/casc/) 문서를 기준으로 구성했습니다.

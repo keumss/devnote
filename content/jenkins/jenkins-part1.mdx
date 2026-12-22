@@ -29,11 +29,11 @@ docker compose up -d
 docker compose exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
 ```
 
-`jenkins/jenkins:latest` 태그는 주간 개발 릴리스이므로 안정적인 운영·학습에는 `lts-jdk21` 태그를 사용합니다. `8080`은 웹 대시보드, `50000`은 인바운드 에이전트 연결 포트이며, `/var/jenkins_home`을 볼륨에 연결해야 컨테이너를 재생성해도 설정과 플러그인이 유지됩니다.
+`jenkins/jenkins:latest` 태그는 주간 개발 릴리스이므로 안정적인 운영·학습에는 `lts-jdk21` 태그를 사용합니다. `8080`은 웹 대시보드, `50000`은 인바운드 에이전트 연결 포트이며, `/var/jenkins_home`을 볼륨에 연결해야 컨테이너를 재생성해도 설정과 플러그인이 유지됩니다. 공식 `lts-jdk21` 이미지에는 Java·Git만 포함되고 `python3`나 `docker` CLI는 없으므로, 기초 단계는 컨트롤러 기본 도구로 바로 실행하고 언어 런타임·Docker 연동은 Part 2 에이전트 구성에서 확장합니다.
 
-## pipeline·agent·stages로 첫 Jenkinsfile 작성하기
+## pipeline·agent·stages로 첫 Jenkinsfile 작성하고 실행하기
 
-빌드와 테스트 단계를 웹 UI 클릭 대신 코드로 관리하려면 저장소 루트에 `Jenkinsfile`을 두고 Declarative Pipeline의 필수 골격(`pipeline`, `agent`, `stages`, `stage`, `steps`)을 선언합니다.
+빌드와 테스트 단계를 웹 UI 클릭 대신 코드로 관리하려면 저장소 루트에 `Jenkinsfile`을 두고 Declarative Pipeline의 필수 골격(`pipeline`, `agent`, `stages`, `stage`, `steps`)을 선언합니다. 로컬에서 바로 실행해 보려면 Jenkins 웹 UI의 `New Item → Pipeline`을 만든 뒤 `Pipeline script`에 아래 코드를 붙여 넣거나, Git 저장소에 커밋해 `Pipeline script from SCM`으로 연결하고 `Build Now`를 누릅니다.
 
 ```groovy
 // Jenkinsfile
@@ -43,13 +43,13 @@ pipeline {
     stages {
         stage('Build') {
             steps {
-                echo '의존성을 준비합니다.'
-                sh 'python3 --version'
+                echo '빌드 환경을 확인합니다.'
+                sh 'uname -s && git --version'
             }
         }
         stage('Test') {
             steps {
-                sh 'pytest -q'
+                sh 'echo "ok" > result.txt && test -s result.txt'
             }
         }
     }
@@ -58,14 +58,17 @@ pipeline {
 
 ```text
 [Pipeline] stage (Build)
-의존성을 준비합니다.
-+ python3 --version
-Python 3.12.x
+빌드 환경을 확인합니다.
++ uname -s
+Linux
++ git --version
+git version 2.x.x
 [Pipeline] stage (Test)
-+ pytest -q
++ echo ok
++ test -s result.txt
 ```
 
-Declarative Pipeline은 정해진 블록 구조를 컴파일 시점에 검사하므로 팀 전체가 일관된 형식을 유지하기 쉽습니다. `agent any`는 사용 가능한 아무 에이전트에 작업을 할당하며, `sh` 단계가 `0`이 아닌 종료 코드를 반환하면 즉시 빌드가 실패합니다.
+Declarative Pipeline은 정해진 블록 구조를 실행 전에 검사하므로 팀 전체가 일관된 형식을 유지하기 쉽습니다. `agent any`는 사용 가능한 아무 에이전트에 작업을 할당하며, `sh` 단계가 `0`이 아닌 종료 코드를 반환하면 즉시 빌드가 실패합니다.
 
 ## environment 블록으로 파이프라인·스테이지 환경 변수 관리하기
 
@@ -112,7 +115,7 @@ pipeline {
     stages {
         stage('Test') {
             steps {
-                sh 'pytest -q'
+                sh 'echo "ok" > result.txt && test -s result.txt'
             }
         }
     }
@@ -169,7 +172,7 @@ pipeline {
 
 ## junit과 archiveArtifacts로 테스트 리포트·빌드 산출물 보존하기
 
-테스트 실패 추이를 대시보드에서 추적하고 빌드 결과물을 다운로드 가능하게 남길 때 `post` 블록에서 `junit`과 `archiveArtifacts`를 호출합니다.
+테스트 실패 추이를 대시보드에서 추적하고 빌드 결과물을 다운로드 가능하게 남길 때 `post` 블록에서 `junit`(**JUnit** 플러그인)과 `archiveArtifacts`를 호출합니다. 아래는 Python 테스트 환경(Part 2의 Docker 에이전트 등)이 준비된 스테이지에서 JUnit XML과 산출물을 수집하는 패턴입니다.
 
 ```groovy
 // Jenkinsfile
@@ -198,6 +201,35 @@ pipeline {
 
 테스트가 실패해도 실패 원인을 UI에서 볼 수 있도록 `junit`은 `always`에 둡니다. 반면 배포 산출물은 검증을 통과한 경우에만 남기기 위해 `success`에서 `archiveArtifacts`를 실행하며, `fingerprint: true`를 켜면 산출물이 어느 빌드에서 생성됐는지 추적할 수 있습니다.
 
+## script 블록으로 동적 변수와 조건 로직 처리하기
+
+Declarative Pipeline 안에서 명령의 표준 출력을 변수로 받아 태그를 조립하거나 간단한 `if`·반복 분기가 필요할 때 `steps` 안에 `script { ... }` 블록을 둡니다.
+
+```groovy
+// Jenkinsfile
+pipeline {
+    agent any
+
+    stages {
+        stage('Tag') {
+            steps {
+                script {
+                    def shortSha = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    env.IMAGE_TAG = "${shortSha}-${env.BUILD_NUMBER}"
+                    echo "생성된 태그: ${env.IMAGE_TAG}"
+                }
+            }
+        }
+    }
+}
+```
+
+```text
+생성된 태그: 9a4c21f-12
+```
+
+Declarative 문법은 기본적으로 최상위나 `steps`에 임의의 Groovy 코드를 허용하지 않으므로 `script { ... }`가 필요한 지점에만 최소한으로 탈출구를 엽니다. `script` 안의 로직이 15줄 이상 길어지거나 여러 저장소에서 반복되면 Part 3의 Shared Library로 분리하는 편이 유지보수에 유리합니다.
+
 ## triggers로 스케줄(cron)과 폴링·웹훅 실행 연결하기
 
 야간 정기 빌드를 예약하거나 저장소 변경을 감지해 파이프라인을 자동 실행할 때 `triggers` 블록을 선언합니다.
@@ -215,13 +247,13 @@ pipeline {
     stages {
         stage('Nightly Check') {
             steps {
-                sh 'pytest -q'
+                sh 'echo "nightly check #$BUILD_NUMBER"'
             }
         }
     }
 }
 ```
 
-크론 표현식의 `H`(Hash)는 작업 이름의 해시값으로 분·시를 분산시켜 여러 파이프라인이 정각에 동시에 몰리는 부하를 줄여 줍니다. 코드 푸시 즉시 빌드를 띄우려면 주기적으로 저장소를 확인하는 `pollSCM` 대신 Git 저장소의 웹훅(Webhook)을 연결하는 편이 서버 부하와 지연 시간 모두 유리합니다.
+크론 표현식의 `H`(Hash)는 작업 이름의 해시값으로 분·시를 분산시켜 여러 파이프라인이 정각에 동시에 몰리는 부하를 줄여 줍니다. 코드 푸시 즉시 빌드를 띄우려면 주기적으로 저장소를 확인하는 `pollSCM` 대신 GitHub(`/github-webhook/`)·GitLab 웹훅이나 Multibranch 스캔 웹훅을 연결하는 편이 서버 부하와 지연 시간 모두 유리합니다.
 
 공식 [Jenkins Docker 설치 가이드](https://www.jenkins.io/doc/book/installing/docker/)와 [Pipeline Syntax 문서](https://www.jenkins.io/doc/book/pipeline/syntax/)를 기준으로 구성했습니다.

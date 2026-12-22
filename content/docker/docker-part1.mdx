@@ -11,33 +11,42 @@ Docker는 애플리케이션 코드와 런타임·라이브러리·설정을 하
 ```bash
 docker run -d --name web -p 8080:80 nginx:1.27-alpine
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
-docker rm -f web
 ```
 
 ```text
 NAMES   STATUS         PORTS
 web     Up 3 seconds   0.0.0.0:8080->80/tcp
-web
 ```
 
 `-p 8080:80`은 호스트 `8080` 포트를 컨테이너 내부 `80` 포트로 연결합니다. `nginx:latest`처럼 변하는 태그 대신 `nginx:1.27-alpine`처럼 버전을 고정해야 팀과 서버에서 같은 실행 결과를 유지할 수 있습니다.
 
-## docker logs와 docker exec로 실행 중인 컨테이너 확인하기
+## docker logs·exec·ps -a로 실행·종료 컨테이너 진단하기
 
-백그라운드 컨테이너가 정상 기동했는지 로그를 확인하거나 내부 설정을 점검할 때 `docker logs`와 `docker exec`를 사용합니다. 컨테이너를 다시 빌드하지 않고도 현재 프로세스의 표준 출력과 내부 파일 상태를 확인할 수 있습니다.
+백그라운드 컨테이너의 표준 출력을 확인하거나 내부 설정을 점검할 때 `docker logs`와 `docker exec`를 사용합니다. 실행 직후 비정상 종료되어 `docker ps`에 보이지 않는 컨테이너는 `docker ps -a`로 찾아 종료 코드와 로그를 확인합니다.
 
 ```bash
-docker logs --tail 20 -f web
+docker logs --tail 20 web
 docker exec web nginx -t
 docker exec -it web sh
+
+# 실행 직후 종료된 컨테이너 원인 확인
+docker run --name bad-job alpine:3.21 sh -c "echo 'missing config' >&2; exit 1"
+docker ps -a --filter name=bad-job --format "table {{.Names}}\t{{.Status}}"
+docker logs bad-job
+
+# 실습 컨테이너 정리
+docker rm -f web bad-job
 ```
 
 ```text
 nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
 nginx: configuration file /etc/nginx/nginx.conf test is successful
+NAMES     STATUS
+bad-job   Exited (1) 2 seconds ago
+missing config
 ```
 
-`docker logs`는 컨테이너 메인 프로세스가 표준 출력(`stdout`)과 표준 오류(`stderr`)로 내보낸 내용을 보여 줍니다. 컨테이너 안의 수정 사항은 컨테이너 삭제 시 사라지므로, `exec`로 확인한 변경은 반드시 `Dockerfile`이나 설정 파일에 반영합니다.
+`docker logs`는 컨테이너 메인 프로세스가 `stdout`·`stderr`로 내보낸 내용을 보여 주며, 실시간 추적이 필요할 때는 `-f` 옵션을 붙입니다. 컨테이너 안의 수정 사항은 삭제 시 사라지므로, `exec`로 확인한 변경은 반드시 `Dockerfile`이나 설정 파일에 반영합니다.
 
 ## Dockerfile의 FROM·WORKDIR·COPY·CMD로 첫 이미지 빌드하기
 
@@ -123,11 +132,15 @@ CMD ["python", "server.py"]
 ```
 
 ```bash
-docker run --rm -e APP_ENV=staging -e APP_PORT=9000 hello-api:1.0 \
+docker build -t hello-api:1.1 .
+docker run --rm hello-api:1.1 \
+  python -c "import os; print(os.environ['APP_ENV'], os.environ['APP_PORT'])"
+docker run --rm -e APP_ENV=staging -e APP_PORT=9000 hello-api:1.1 \
   python -c "import os; print(os.environ['APP_ENV'], os.environ['APP_PORT'])"
 ```
 
 ```text
+production 8000
 staging 9000
 ```
 
@@ -154,5 +167,31 @@ local     pg_data
 ```
 
 같은 볼륨 이름(`pg_data`)을 새 컨테이너에 다시 마운트하면 기존 데이터베이스 상태를 그대로 이어서 사용할 수 있습니다. 볼륨까지 삭제할 때는 `docker volume rm pg_data`를 명시적으로 실행합니다.
+
+## docker tag·push와 system prune으로 이미지 배포·디스크 정리하기
+
+로컬에서 빌드한 이미지를 팀이나 서버가 내려받을 수 있도록 컨테이너 레지스트리(Docker Hub, GHCR 등)에 올릴 때 `docker tag`와 `docker push`를 사용합니다. 실습과 빌드가 쌓여 로컬 디스크가 부족해지면 `docker system df`로 사용량을 확인하고 `prune`으로 정리합니다.
+
+```bash
+# 1. 레지스트리 주소가 포함된 태그 지정 후 푸시
+docker tag hello-api:1.1 ghcr.io/example/hello-api:1.1
+echo "$CR_PAT" | docker login ghcr.io -u example --password-stdin
+docker push ghcr.io/example/hello-api:1.1
+
+# 2. 디스크 사용량 확인 및 미사용 리소스 정리
+docker system df
+docker system prune -f
+docker builder prune -f
+```
+
+```text
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          4         1         512MB     340MB (66%)
+Containers      2         1         12kB      12kB (100%)
+Local Volumes   1         0         48MB      48MB (100%)
+Build Cache     18        0         290MB     290MB
+```
+
+`docker system prune`은 기본적으로 중지된 컨테이너·미사용 네트워크·태그 없는(dangling) 이미지만 지우고 Named Volume은 건드리지 않습니다. `--volumes`를 붙이면 사용 중이 아닌 볼륨까지 모두 삭제되므로 데이터베이스 볼륨이 있는 환경에서는 주의해서 사용합니다.
 
 공식 [Docker Engine 문서](https://docs.docker.com/engine/)와 [Dockerfile 레퍼런스](https://docs.docker.com/reference/dockerfile/)를 기준으로 구성했습니다.

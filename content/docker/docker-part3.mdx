@@ -4,12 +4,14 @@ title: "Part 3. 고급: 운영 품질 이미지 최적화와 보안 설계"
 
 ## 멀티스테이지 빌드(FROM ... AS)로 최종 이미지 크기 줄이기
 
-패키지 컴파일 도구처럼 빌드 시점에만 필요한 도구를 최종 운영 이미지에서 제거하려면 멀티스테이지 빌드를 사용합니다. `builder` 스테이지에서 의존성을 가상 환경에 설치한 뒤, `runtime` 스테이지로 실행에 필요한 산출물만 복사합니다.
+패키지 컴파일 도구(`gcc` 등)처럼 빌드 시점에만 필요한 도구를 최종 운영 이미지에서 제거하려면 멀티스테이지 빌드를 사용합니다. `builder` 스테이지에서 컴파일 도구로 의존성을 가상 환경에 설치한 뒤, `runtime` 스테이지로 실행에 필요한 산출물만 복사합니다.
 
 ```dockerfile
 # Dockerfile
 FROM python:3.12-slim AS builder
 WORKDIR /build
+RUN apt-get update && apt-get install -y --no-install-recommends gcc \
+    && rm -rf /var/lib/apt/lists/*
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 COPY requirements.txt .
@@ -27,6 +29,13 @@ CMD ["python", "app.py"]
 docker build -t memo-api:1.0 .
 # CI에서 빌드 스테이지만 따로 검증할 때
 docker build --target builder -t memo-api:builder .
+docker images --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}" memo-api
+```
+
+```text
+REPOSITORY:TAG     SIZE
+memo-api:1.0       155MB
+memo-api:builder   340MB
 ```
 
 단일 스테이지에서 컴파일러(`gcc` 등)를 설치한 뒤 마지막에 삭제해도 이전 레이어의 용량은 그대로 남습니다. 멀티스테이지 빌드는 최종 `FROM` 이후의 레이어만 이미지에 포함하므로 용량과 보안 취약점 표면을 함께 줄입니다.
@@ -55,7 +64,7 @@ docker run --rm memo-api:1.0 id
 uid=999(app) gid=999(app) groups=999(app)
 ```
 
-`USER`를 지정하지 않으면 기본값인 `root`(uid 0)로 실행됩니다. 비루트 계정은 `1024` 미만의 특권 포트에 바인딩할 수 없는 환경이 많으므로 애플리케이션 포트는 `8000`이나 `8080` 같은 비특권 포트를 사용합니다.
+`USER`를 지정하지 않으면 기본값인 `root`(uid 0)로 실행됩니다. 비루트 계정은 `1024` 미만의 특권 포트에 바인딩할 수 없는 환경이 많으므로 애플리케이션 포트는 `8000`이나 `8080` 같은 비특권 포트를 사용하며, 로컬 bind mount에 쓰기가 필요할 때는 호스트 UID와 맞추거나 쓰기 경로를 Named Volume으로 분리합니다.
 
 ## exec form ENTRYPOINT·CMD로 SIGTERM 정상 종료 보장하기
 
@@ -113,6 +122,29 @@ docker build --secret id=pip_token,src=./token.txt -t private-app:1.0 .
 ```
 
 시크릿 파일은 해당 `RUN` 명령이 실행되는 동안만 `/run/secrets/<id>`에 임시 마운트되고 명령 종료 즉시 사라집니다. 빌드 로그에 비밀값 자체가 출력되지 않도록 명령에서도 값을 직접 `echo`하지 않습니다.
+
+## docker buildx(--platform)로 멀티 아키텍처 이미지 빌드하기
+
+Apple Silicon(`linux/arm64`) 개발 머신에서 빌드한 이미지를 Linux `x86_64`(`linux/amd64`) 운영 서버에 배포할 때 아키텍처 불일치(`exec format error`)를 막으려면 `docker buildx build --platform`으로 대상 플랫폼을 명시합니다.
+
+```bash
+# 1. 단일 대상 플랫폼으로 빌드해 로컬 Docker 이미지로 로드
+docker buildx build --platform linux/amd64 -t memo-api:1.0 --load .
+
+# 2. amd64·arm64 멀티 아키텍처 이미지를 한 번에 빌드해 레지스트리 푸시
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -t ghcr.io/example/memo-api:1.0 \
+  --push .
+```
+
+```text
+# 아키텍처 확인
+docker image inspect memo-api:1.0 --format '{{.Os}}/{{.Architecture}}'
+linux/amd64
+```
+
+단일 아키텍처 이미지는 `--load`로 로컬에서 바로 테스트할 수 있지만, 두 개 이상의 플랫폼을 묶은 멀티 아키텍처 매니페스트 리스트는 레지스트리로 `--push`해야 저장됩니다. 배포 대상 서버의 아키텍처가 정해져 있다면 CI나 빌드 스크립트에 `--platform`을 고정해 두는 것이 안전합니다.
 
 ## HEALTHCHECK와 restart·리소스 제한으로 장애 복구 기준 설정하기
 

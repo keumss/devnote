@@ -58,8 +58,12 @@ class MemoHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == '/health':
-            with psycopg.connect(DATABASE_URL) as conn:
-                conn.execute('SELECT 1')
+            try:
+                with psycopg.connect(DATABASE_URL) as conn:
+                    conn.execute('SELECT 1')
+            except psycopg.Error:
+                self._send_json(503, {'status': 'unavailable'})
+                return
             self._send_json(200, {'status': 'ok'})
             return
 
@@ -219,15 +223,15 @@ services:
 cp .env.example .env
 ```
 
-로컬에서는 `docker compose up`만으로 `compose.override.yaml`이 자동 병합되어 `app.py`를 읽기 전용으로 마운트하고, 운영 배포에서는 `docker compose -f compose.yaml up -d`로 기본 파일만 적용합니다.
+로컬에서는 `docker compose up`만으로 `compose.override.yaml`이 자동 병합되어 `app.py`를 읽기 전용으로 마운트하고, 운영 배포에서는 `docker compose -f compose.yaml up -d`로 기본 파일만 적용합니다. 표준 `HTTPServer`는 코드 변경 시 자동 리로드되지 않으므로 `./app.py`를 수정한 뒤에는 이미지 재빌드 없이 `docker compose restart api`만으로 반영합니다.
 
 ## docker compose config와 up으로 스택 검증·기동하기
 
-기동 전에 `docker compose config --quiet`로 YAML 문법과 필수 환경 변수 치환을 검증한 뒤 이미지를 빌드하고 스택을 띄웁니다.
+기동 전에 `docker compose config --quiet`로 YAML 문법과 필수 환경 변수 치환을 검증한 뒤 이미지를 빌드하고 `--wait` 옵션으로 모든 서비스가 `healthy` 상태가 될 때까지 기다립니다.
 
 ```bash
 docker compose config --quiet && echo "config ok"
-docker compose up -d --build
+docker compose up -d --build --wait
 docker compose ps --format "table {{.Service}}\t{{.Status}}\t{{.Ports}}"
 ```
 
@@ -240,9 +244,9 @@ db        Up 18 seconds (healthy)   5432/tcp
 
 `db`의 `PORTS`에 호스트 바인딩(`0.0.0.0:...`) 없이 `5432/tcp`만 표시되면 내부 네트워크 전용 격리가 의도대로 적용된 것입니다.
 
-## API 요청·재시작 영속성·설정 누락 실패 확인하고 정리하기
+## API 요청·재생성 영속성·설정 누락 실패 확인하고 정리하기
 
-정상 쓰기·조회, 컨테이너 재시작 후 데이터 유지, 필수 비밀번호 누락 시 실패 상태를 차례로 확인한 뒤 스택을 정리합니다.
+정상 쓰기·조회, 컨테이너를 완전히 내렸다 다시 띄운 뒤의 볼륨 영속성, 필수 비밀번호 누락 시 실패 상태를 차례로 확인한 뒤 스택을 정리합니다.
 
 ```bash
 # 1. 헬스체크 및 메모 저장·조회
@@ -250,8 +254,9 @@ curl -s http://localhost:8000/health; echo
 curl -s -X POST http://localhost:8000/memos -d "compose-ready"; echo
 curl -s http://localhost:8000/memos; echo
 
-# 2. 컨테이너 재시작 후에도 pg_data 볼륨에 데이터 유지 확인
-docker compose restart db api
+# 2. 컨테이너 삭제·재생성 후에도 pg_data 볼륨에 데이터 유지 확인
+docker compose down
+docker compose up -d --wait
 curl -s http://localhost:8000/memos; echo
 
 # 3. 필수 환경 변수 누락 시 기동 전 즉시 실패 확인
@@ -268,7 +273,7 @@ error while interpolating services.db.environment.POSTGRES_PASSWORD: required va
 1
 ```
 
-실습이 끝나면 데이터를 유지한 채 컨테이너만 내릴 때는 `docker compose down`, 테스트 볼륨까지 깨끗이 삭제할 때는 `docker compose down -v`를 실행합니다.
+`docker compose restart`는 컨테이너를 삭제하지 않으므로, 진짜 볼륨 영속성은 `docker compose down` 후 다시 `up -d --wait`로 컨테이너를 재생성해 검증해야 합니다. 실습이 끝나면 테스트 볼륨까지 깨끗이 삭제하기 위해 `docker compose down -v`를 실행합니다.
 
 ```bash
 docker compose down -v

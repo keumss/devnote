@@ -72,7 +72,7 @@ volumes:
   db_data:
 ```
 
-`docker compose down`은 `db_data` 볼륨을 보존하고, `docker compose down -v`는 선언된 볼륨까지 삭제합니다. 컨테이너가 호스트 코드를 실수로 수정할 필요가 없다면 `:ro`(읽기 전용) 옵션을 붙여 경계를 분명히 합니다.
+`docker compose down`은 `db_data` 볼륨을 보존하고, `docker compose down -v`는 선언된 볼륨까지 삭제합니다. 컨테이너가 호스트 코드를 실수로 수정할 필요가 없다면 `:ro`(읽기 전용) 옵션을 붙여 경계를 분명히 하며, 쓰기가 필요한 bind mount는 컨테이너 사용자(UID/GID)와 호스트 디렉터리 소유권이 맞지 않으면 권한 오류가 날 수 있습니다.
 
 ## healthcheck와 depends_on condition으로 시작 순서 보장하기
 
@@ -103,14 +103,20 @@ services:
 
 ## .env와 env_file로 환경별 설정 분리하기
 
-비밀번호나 포트처럼 환경마다 달라지는 값을 `compose.yaml`에 직접 쓰지 않으려면 `.env` 파일의 변수 치환(`${VAR}`)과 `env_file`을 활용합니다. 필수 값이 비어 있을 때 기동 전에 즉시 실패시키려면 `${VAR:?메시지}` 문법을 사용합니다.
+Compose 파일 내부 변수 치환(`${VAR}`)에는 프로젝트 루트의 `.env`를, 컨테이너 프로세스에 환경 변수를 일괄 주입할 때는 `env_file`을 사용합니다. 필수 값이 비어 있을 때 기동 전에 즉시 실패시키려면 `${VAR:?메시지}` 문법을 사용합니다.
 
 ```dotenv
-# .env.example
+# .env.example (compose.yaml 변수 치환용)
 APP_PORT=8000
 POSTGRES_USER=app
 POSTGRES_DB=app
 POSTGRES_PASSWORD=change-me
+```
+
+```dotenv
+# api.env (api 컨테이너 내부로 주입할 앱 설정)
+LOG_LEVEL=info
+APP_ENV=staging
 ```
 
 ```yaml
@@ -127,7 +133,7 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     env_file:
-      - .env
+      - api.env
 ```
 
 ```bash
@@ -139,7 +145,7 @@ docker compose config
 error while interpolating services.db.environment.POSTGRES_PASSWORD: required variable POSTGRES_PASSWORD is missing a value: POSTGRES_PASSWORD를 설정하세요
 ```
 
-실제 비밀값이 담긴 `.env`는 `.gitignore`와 `.dockerignore`에 모두 등록하고, 저장소에는 키 목록과 예시 값만 담은 `.env.example`만 커밋합니다.
+`.env`는 Compose가 자동으로 읽어 `${VAR}` 치환에만 쓰며 컨테이너 안으로 자동 전달되지 않습니다. 반대로 `env_file:`에 적은 파일의 모든 키는 해당 컨테이너 환경 변수로 들어가므로, DB 비밀번호가 담긴 `.env`를 `api`의 `env_file:`에 그대로 넣지 말고 역할별로 분리합니다. 실제 비밀값이 담긴 파일은 `.gitignore`와 `.dockerignore`에 등록하고 저장소에는 `.env.example`만 커밋합니다.
 
 ## docker compose logs·exec·run으로 스택 운영하고 일회성 작업 실행하기
 
