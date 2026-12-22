@@ -3,17 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 function mockSystemTheme(matches: boolean) {
   let systemMatches = matches;
-  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const listeners = new Set<EventListenerOrEventListenerObject>();
   const mediaQuery = {
     get matches() {
       return systemMatches;
     },
     media: '(prefers-color-scheme: dark)',
     onchange: null,
-    addEventListener: vi.fn((_type: string, listener: (event: MediaQueryListEvent) => void) => {
+    addEventListener: vi.fn((_type: string, listener: EventListenerOrEventListenerObject) => {
       listeners.add(listener);
     }),
-    removeEventListener: vi.fn((_type: string, listener: (event: MediaQueryListEvent) => void) => {
+    removeEventListener: vi.fn((_type: string, listener: EventListenerOrEventListenerObject) => {
       listeners.delete(listener);
     }),
     addListener: vi.fn(),
@@ -26,7 +26,13 @@ function mockSystemTheme(matches: boolean) {
     change(nextMatches: boolean) {
       systemMatches = nextMatches;
       const event = { matches: nextMatches } as MediaQueryListEvent;
-      listeners.forEach(listener => listener(event));
+      listeners.forEach((listener) => {
+        if (typeof listener === 'function') {
+          listener(event);
+        } else {
+          listener.handleEvent(event);
+        }
+      });
     },
   };
 }

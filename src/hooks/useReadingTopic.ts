@@ -86,7 +86,9 @@ export function useReadingTopic(
         refreshTopicElements();
         updateReadingTopic();
       });
-    mutationObserver?.observe(contentRoot, { childList: true, subtree: true });
+    if (contentRoot) {
+      mutationObserver?.observe(contentRoot, { childList: true, subtree: true });
+    }
     window.addEventListener('scroll', scheduleReadingTopicUpdate, { passive: true });
 
     return () => {
