@@ -1,7 +1,7 @@
-import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { HashRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { navData } from '../content';
 import { getNotePath } from '../navigation';
 import NotePage from './NotePage';
@@ -14,6 +14,10 @@ const currentNote = noteSequence[1];
 const nextNote = noteSequence[2];
 
 describe('NotePage note navigation', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   beforeEach(() => {
     window.history.replaceState(null, '', `/#${getNotePath(currentNote.section.id, currentNote.note.id)}`);
     window.scrollTo = vi.fn();

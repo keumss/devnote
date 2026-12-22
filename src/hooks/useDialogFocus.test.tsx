@@ -52,4 +52,42 @@ describe('useDialogFocus', () => {
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
     expect(last).toHaveFocus();
   });
+
+  it('skips inert or aria-hidden descendants and pulls external focus back into the dialog', () => {
+    function InertDialogProbe() {
+      const dialogRef = useRef<HTMLDivElement>(null);
+      const initialFocusRef = useRef<HTMLButtonElement>(null);
+
+      useDialogFocus({ isOpen: true, onClose: vi.fn(), dialogRef, initialFocusRef });
+
+      return (
+        <div>
+          <button type="button">바깥 버튼</button>
+          <div ref={dialogRef} role="dialog" aria-label="테스트 다이얼로그">
+            <button ref={initialFocusRef} type="button">닫기</button>
+            <button type="button">보이는 섹션</button>
+            <div inert aria-hidden="true">
+              <a href="#hidden-note">접힌 노트</a>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const { getByRole } = render(<InertDialogProbe />);
+    const outside = getByRole('button', { name: '바깥 버튼' });
+    const closeButton = getByRole('button', { name: '닫기' });
+    const visibleSection = getByRole('button', { name: '보이는 섹션' });
+
+    expect(closeButton).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(visibleSection).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(closeButton).toHaveFocus();
+
+    outside.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(closeButton).toHaveFocus();
+  });
 });

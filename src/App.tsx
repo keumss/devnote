@@ -1,5 +1,6 @@
 import React, { Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import ErrorBoundary from './components/ErrorBoundary';
 
 const IndexPage = React.lazy(() => import('./components/IndexPage'));
 const NotePage = React.lazy(() => import('./components/NotePage'));
@@ -12,14 +13,18 @@ const PageLoader = () => (
 );
 
 export default function App() {
+  const location = useLocation();
+
   return (
-    <Suspense fallback={<PageLoader />}>
-      <Routes>
-        <Route path="/" element={<IndexPage />} />
-        <Route path="/:sectionId/:noteId" element={<NotePage />} />
-        {/* Catch-all route */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Suspense>
+    <ErrorBoundary resetKey={location.pathname}>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/" element={<IndexPage />} />
+          <Route path="/:sectionId/:noteId" element={<NotePage />} />
+          {/* Catch-all route */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   );
 }

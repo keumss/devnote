@@ -1,8 +1,9 @@
+import type { ComponentProps, ComponentType } from 'react';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { NoteLink } from './MdxContent';
+import { mdxComponents, NoteLink } from './MdxContent';
 
-describe('NoteLink', () => {
+describe('MdxContent', () => {
   it('opens note links in a new tab with a protected opener', () => {
     const { getByRole } = render(
       <NoteLink href="https://docs.example.com" target="_self" rel="nofollow">
@@ -12,5 +13,43 @@ describe('NoteLink', () => {
 
     expect(getByRole('link', { name: '공식 문서' })).toHaveAttribute('target', '_blank');
     expect(getByRole('link', { name: '공식 문서' })).toHaveAttribute('rel', 'noreferrer');
+  });
+
+  it('renders tables inside a horizontally scrollable container and offsets h3 headings', () => {
+    const Table = mdxComponents.table as ComponentType<ComponentProps<'table'>>;
+    const Heading3 = mdxComponents.h3 as ComponentType<ComponentProps<'h3'>>;
+    const { getByRole } = render(
+      <div>
+        <Heading3 id="sub-heading">세부 항목</Heading3>
+        <Table>
+          <tbody>
+            <tr>
+              <td>값</td>
+            </tr>
+          </tbody>
+        </Table>
+      </div>,
+    );
+
+    expect(getByRole('heading', { level: 3, name: '세부 항목' })).toHaveClass('scroll-mt-24');
+    expect(getByRole('table').parentElement).toHaveClass('overflow-x-auto');
+  });
+
+  it('handles pre blocks with multiple children or multiple classes safely', () => {
+    const Pre = mdxComponents.pre as ComponentType<ComponentProps<'pre'>>;
+    const { getByText } = render(
+      <div>
+        <Pre>
+          <span>first</span>
+          <span>second</span>
+        </Pre>
+        <Pre>
+          <code className="shiki language-python">{'print(1)\n'}</code>
+        </Pre>
+      </div>,
+    );
+
+    expect(getByText('first')).toBeInTheDocument();
+    expect(getByText('python')).toBeInTheDocument();
   });
 });

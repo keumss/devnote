@@ -193,6 +193,28 @@ describe('SearchModal', () => {
     expect(onSelectResult).toHaveBeenCalledWith(multipleSearchResults[1]);
   });
 
+  it('ignores Enter while IME composition is active', async () => {
+    const onSelectResult = vi.fn();
+    const { getByLabelText } = render(
+      <SearchModal
+        isOpen
+        onClose={vi.fn()}
+        searchQuery="비동기"
+        setSearchQuery={vi.fn()}
+        searchResults={multipleSearchResults}
+        searchStatus="ready"
+        onRetry={vi.fn()}
+        onSelectResult={onSelectResult}
+      />,
+    );
+
+    const input = getByLabelText('Search query');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+
+    expect(onSelectResult).not.toHaveBeenCalled();
+  });
+
   it('shows loading and retry states without reporting an empty result', () => {
     const onRetry = vi.fn();
     const commonProps = {

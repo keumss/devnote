@@ -33,7 +33,8 @@ export function useSearch(
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      const isKKey = e.key.toLowerCase() === 'k' || e.code === 'KeyK';
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && isKKey) {
         e.preventDefault();
         void prepareSearch();
         onOpen();

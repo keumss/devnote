@@ -116,6 +116,7 @@ describe('searchContent', () => {
     expect(getHangulInitials('데코레이터 적용')).toBe('ㄷㅋㄹㅇㅌㅈㅇ');
     expect(searchFuzzyTopicDocuments(documents, '데코레이타')).toEqual(documents);
     expect(searchFuzzyTopicDocuments(documents, 'ㄷㅋㄹㅇㅌ')).toEqual(documents);
+    expect(searchFuzzyTopicDocuments(documents, 'ㄷㅋ')).toEqual(documents);
     expect(searchFuzzyTopicDocuments(documents, 'ㄷ')).toEqual([]);
   });
 

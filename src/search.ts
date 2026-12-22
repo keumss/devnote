@@ -324,6 +324,7 @@ function createFuzzySearchIndexes<T extends FuzzySearchDocument>(documents: read
     }),
     initials: new Fuse(indexedDocuments, {
       ...options,
+      minMatchCharLength: 2,
       keys: [
         { name: 'titleInitials', weight: 0.7 },
         { name: 'descriptionInitials', weight: 0.3 },

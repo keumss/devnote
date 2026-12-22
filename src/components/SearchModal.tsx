@@ -54,6 +54,7 @@ export default function SearchModal({
   }, [activeResultIndex]);
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (searchResults.length === 0) return;
 
     if (event.key === 'ArrowDown') {

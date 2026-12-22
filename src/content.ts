@@ -63,6 +63,7 @@ export interface Note {
   navigationLabel?: string;
   displayTitle: string;
   Component: NoteContentComponent;
+  createComponent: () => NoteContentComponent;
   loadTopics: () => Promise<NoteTopic[]>;
   preload: () => Promise<void>;
 }
@@ -142,8 +143,8 @@ const metaFiles = import.meta.glob<ContentMeta>(
   },
 );
 
-const rawMetaFiles = import.meta.glob<ContentMeta>(
-  '/content/**/meta.json',
+const rootMetaFiles = import.meta.glob<ContentMeta>(
+  '/content/meta.json',
   {
     eager: true,
     import: 'default',
@@ -188,23 +189,17 @@ function getSectionIdFromMetaPath(filePath: string) {
   return match[1];
 }
 
-function getRootSectionOrder() {
-  const rootMeta = rawMetaFiles['/content/meta.json'];
+export function extractRootSectionOrder(rootMeta: ContentMeta | undefined) {
   let sectionIds: string[] = [];
 
   if (Array.isArray(rootMeta?.pages) && rootMeta.pages.length > 0) {
     sectionIds = rootMeta.pages;
   } else if (Array.isArray(rootMeta?.groups) && rootMeta.groups.length > 0) {
-    const seen = new Set<string>();
     for (const group of rootMeta.groups) {
-      if (Array.isArray(group.pages)) {
-        for (const pageId of group.pages) {
-          if (isNonEmptyString(pageId) && !seen.has(pageId)) {
-            seen.add(pageId);
-            sectionIds.push(pageId);
-          }
-        }
+      if (!Array.isArray(group.pages)) {
+        throw new Error(`content/meta.json group "${group.id}" must define a "pages" array.`);
       }
+      sectionIds.push(...group.pages);
     }
   } else {
     throw new Error('content/meta.json must define the section order in "groups" or "pages".');
@@ -223,6 +218,10 @@ function getRootSectionOrder() {
   }
 
   return sectionIds;
+}
+
+function getRootSectionOrder() {
+  return extractRootSectionOrder(rootMetaFiles['/content/meta.json']);
 }
 
 function getSectionTitle(sectionId: string) {
@@ -316,23 +315,39 @@ export function formatTopicTitle(title: string) {
   return formattedTitle;
 }
 
-function createLazyNoteContent(
+export function createLazyNoteContent(
   filePath: string,
   loadNote: NoteLoader,
 ) {
   let notePromise: ReturnType<NoteLoader> | null = null;
   let topicsPromise: Promise<NoteTopic[]> | null = null;
   const load = () => {
-    notePromise ??= loadNote();
-    return notePromise;
+    if (notePromise) return notePromise;
+
+    const nextPromise = loadNote().catch((error) => {
+      if (notePromise === nextPromise) notePromise = null;
+      throw error;
+    });
+    notePromise = nextPromise;
+    return nextPromise;
   };
   const loadTopics = () => {
-    topicsPromise ??= load().then(noteModule => getNoteTopics(filePath, noteModule.toc));
-    return topicsPromise;
+    if (topicsPromise) return topicsPromise;
+
+    const nextPromise = load()
+      .then((noteModule) => getNoteTopics(filePath, noteModule.toc))
+      .catch((error) => {
+        if (topicsPromise === nextPromise) topicsPromise = null;
+        throw error;
+      });
+    topicsPromise = nextPromise;
+    return nextPromise;
   };
+  const createComponent = () => lazy(async () => ({ default: (await load()).default }));
 
   return {
-    Component: lazy(async () => ({ default: (await load()).default })),
+    Component: createComponent(),
+    createComponent,
     loadTopics,
     preload: async () => {
       await Promise.all([load(), loadTopics()]);
@@ -349,14 +364,14 @@ function getTocTitleText(value: ReactNode): string {
   return '';
 }
 
-function getNoteTopics(filePath: string, toc: NoteTocItem[]) {
+export function getNoteTopics(filePath: string, toc: NoteTocItem[]) {
   if (!Array.isArray(toc)) {
     throw new Error(`Structured topic data is invalid for ${filePath}.`);
   }
 
   const topicIds = new Set<string>();
   return toc.flatMap((item): NoteTopic[] => {
-    if (!item.url.startsWith('#')) return [];
+    if (item.depth !== 2 || !item.url.startsWith('#')) return [];
 
     const id = decodeURIComponent(item.url.slice(1));
     const title = formatTopicTitle(getTocTitleText(item.title));
@@ -401,7 +416,7 @@ for (const [filePath, loadNote] of Object.entries(noteLoaders)) {
 }
 
 function getRootSectionGroups() {
-  const rootMeta = rawMetaFiles['/content/meta.json'];
+  const rootMeta = rootMetaFiles['/content/meta.json'];
   if (!Array.isArray(rootMeta?.groups)) {
     return [];
   }

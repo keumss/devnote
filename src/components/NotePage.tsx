@@ -1,11 +1,12 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import ErrorBoundary from './ErrorBoundary';
 import NavigationButton from './NavigationButton';
 import TopNoteNavigation from './TopNoteNavigation';
 import SidebarNav from './SidebarNav';
 import TopicNav from './TopicNav';
 import Layout from './Layout';
-import { navData, type Note, type NoteTopic } from '../content';
+import { navData, type Note, type NoteTopic, type Section } from '../content';
 import { mdxComponents } from './MdxContent';
 import { BookOpen, ListTree } from 'lucide-react';
 import { getNotePath, getHashTarget, getTopicHash, resolveNote } from '../navigation';
@@ -14,7 +15,7 @@ import { useReadingTopic } from '../hooks/useReadingTopic';
 
 const READING_SAVE_DELAY = 800;
 
-function useNoteTopics(note: Note) {
+function useNoteTopics(note: Note, retryCount: number) {
   const [topics, setTopics] = useState<NoteTopic[]>([]);
 
   useEffect(() => {
@@ -28,7 +29,7 @@ function useNoteTopics(note: Note) {
     return () => {
       isCurrent = false;
     };
-  }, [note]);
+  }, [note, retryCount]);
 
   return topics;
 }
@@ -70,22 +71,27 @@ const allNotes = navData.flatMap(section => (
   }))
 ));
 
-export default function NotePage() {
+function NotePageContent({
+  activeSection,
+  activeNote,
+}: {
+  activeSection: Section;
+  activeNote: Note;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { sectionId: paramSectionId, noteId: paramNoteId } = useParams();
-
-  const resolvedNote = resolveNote(navData, paramSectionId, paramNoteId);
-  if (!resolvedNote) {
-    return <Navigate to="/" replace />;
-  }
-
-  const { section: activeSection, note: activeNote, isExact } = resolvedNote;
   const contentRootRef = useRef<HTMLElement>(null);
 
   const activeSectionId = activeSection.id;
   const activeNoteId = activeNote.id;
-  const activeTopics = useNoteTopics(activeNote);
+  const noteKey = `${activeSectionId}/${activeNoteId}`;
+  const [retryState, setRetryState] = useState({ noteKey, count: 0 });
+  const retryCount = retryState.noteKey === noteKey ? retryState.count : 0;
+  const activeTopics = useNoteTopics(activeNote, retryCount);
+  const NoteComponent = useMemo(
+    () => (retryCount === 0 ? activeNote.Component : activeNote.createComponent()),
+    [activeNote, retryCount],
+  );
 
   const currentNoteIndex = allNotes.findIndex(noteInfo => (
     noteInfo.sectionId === activeSectionId && noteInfo.note.id === activeNoteId
@@ -96,8 +102,6 @@ export default function NotePage() {
   const readingTopicId = useReadingTopic(activeTopics, contentRootRef, selectedTopicId);
 
   useEffect(() => {
-    if (!isExact) return;
-
     const timeoutId = window.setTimeout(() => {
       saveContinueLearningItem({
         sectionId: activeSectionId,
@@ -108,14 +112,16 @@ export default function NotePage() {
     }, READING_SAVE_DELAY);
 
     return () => window.clearTimeout(timeoutId);
-  }, [activeNoteId, activeSectionId, activeTopics, isExact, readingTopicId]);
+  }, [activeNoteId, activeSectionId, activeTopics, readingTopicId]);
 
   useEffect(() => {
     const preloadNextNote = nextNoteInfo?.note.preload;
     if (!preloadNextNote) return;
 
     const preload = () => {
-      void preloadNextNote();
+      void preloadNextNote().catch(() => {
+        // Preloading is best-effort; actual navigation handles errors explicitly.
+      });
     };
     if (typeof window.requestIdleCallback === 'function') {
       const idleId = window.requestIdleCallback(preload, { timeout: 2000 });
@@ -126,18 +132,16 @@ export default function NotePage() {
     return () => window.clearTimeout(timeoutId);
   }, [nextNoteInfo?.note.preload]);
 
-  if (!isExact) {
-    return (
-      <Navigate
-        to={getNotePath(activeSectionId, activeNoteId)}
-        replace
-      />
-    );
-  }
-
   const handleSelectTopic = (topicId: string) => {
     navigate({ hash: getTopicHash(topicId) });
   };
+
+  const handleRetryNote = useCallback(() => {
+    setRetryState((prev) => ({
+      noteKey,
+      count: prev.noteKey === noteKey ? prev.count + 1 : 1,
+    }));
+  }, [noteKey]);
 
   return (
     <Layout activeSectionId={activeSectionId} activeNoteId={activeNoteId}>
@@ -157,7 +161,7 @@ export default function NotePage() {
         {/* Main note content */}
         <main ref={contentRootRef} className="flex-1 px-4 py-8 md:px-8 lg:px-12 lg:py-12 min-h-[calc(100vh-4rem)] overflow-hidden">
           <div
-            key={activeNote.id}
+            key={noteKey}
             className="animate-note-enter max-w-3xl mx-auto"
           >
               <div className="mb-10 block">
@@ -194,10 +198,16 @@ export default function NotePage() {
               </details>
 
               <div className="note-content">
-                <Suspense fallback={<NoteLoader />}>
-                  <activeNote.Component components={mdxComponents} />
-                  <ScrollToTopic hash={location.hash} navigationKey={location.key} />
-                </Suspense>
+                <ErrorBoundary
+                  resetKey={noteKey}
+                  title="노트를 불러오지 못했습니다."
+                  onRetry={handleRetryNote}
+                >
+                  <Suspense fallback={<NoteLoader />}>
+                    <NoteComponent components={mdxComponents} />
+                    <ScrollToTopic hash={location.hash} navigationKey={location.key} />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
               
               {/* Note navigation */}
@@ -237,5 +247,30 @@ export default function NotePage() {
         </aside>
       </div>
     </Layout>
+  );
+}
+
+export default function NotePage() {
+  const { sectionId: paramSectionId, noteId: paramNoteId } = useParams();
+  const resolvedNote = resolveNote(navData, paramSectionId, paramNoteId);
+
+  if (!resolvedNote) {
+    return <Navigate to="/" replace />;
+  }
+
+  if (!resolvedNote.isExact) {
+    return (
+      <Navigate
+        to={getNotePath(resolvedNote.section.id, resolvedNote.note.id)}
+        replace
+      />
+    );
+  }
+
+  return (
+    <NotePageContent
+      activeSection={resolvedNote.section}
+      activeNote={resolvedNote.note}
+    />
   );
 }

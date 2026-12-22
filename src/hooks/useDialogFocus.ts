@@ -42,16 +42,24 @@ export function useDialogFocus<
 
       if (event.key !== 'Tab' || !dialogRef.current) return;
 
-      const focusableElements = dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      const focusableElements = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((element) => !element.closest('[inert], [aria-hidden="true"]'));
       const firstElement = focusableElements[0];
       const lastElement = focusableElements[focusableElements.length - 1];
+      const activeElement = document.activeElement;
+      const isFocusInsideDialog = activeElement instanceof HTMLElement
+        && dialogRef.current.contains(activeElement);
 
       if (!firstElement || !lastElement) {
         event.preventDefault();
-      } else if (event.shiftKey && document.activeElement === firstElement) {
+      } else if (!isFocusInsideDialog) {
+        event.preventDefault();
+        (event.shiftKey ? lastElement : firstElement).focus();
+      } else if (event.shiftKey && activeElement === firstElement) {
         event.preventDefault();
         lastElement.focus();
-      } else if (!event.shiftKey && document.activeElement === lastElement) {
+      } else if (!event.shiftKey && activeElement === lastElement) {
         event.preventDefault();
         firstElement.focus();
       }

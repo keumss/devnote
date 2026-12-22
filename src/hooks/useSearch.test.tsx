@@ -79,4 +79,17 @@ describe('useSearch', () => {
     expect(result.current.searchStatus).toBe('ready');
     expect(mockedLoadSearchContent).toHaveBeenCalledTimes(2);
   });
+
+  it('opens search on Ctrl/Cmd+K even with uppercase K or Korean IME layout', () => {
+    mockedLoadSearchContent.mockResolvedValue(() => [resultItem]);
+    const onOpen = vi.fn();
+    renderHook(() => useSearch(vi.fn(), onOpen, false));
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', code: 'KeyK', ctrlKey: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅏ', code: 'KeyK', metaKey: true }));
+    });
+
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
 });
